@@ -8,10 +8,8 @@
 
 use std::{
     fs,
-    io::{self, Write},
-    path::{Path, PathBuf},
-    process,
-    sync::atomic::{AtomicU64, Ordering},
+    io::{self, Read, Write},
+    path::PathBuf,
 };
 
 use chrono::NaiveDate;
@@ -25,8 +23,6 @@ pub const STATS_FILE: &str = "stats.json";
 /// Files above this size are never parsed; they cannot be legitimate state and
 /// reading them would risk a memory spike.
 const MAX_STATE_FILE_BYTES: u64 = 1024 * 1024;
-
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Daily rest counter persisted with the local calendar date.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +64,7 @@ impl Storage {
     }
 
     #[cfg(test)]
-    pub fn dir(&self) -> &Path {
+    pub fn dir(&self) -> &std::path::Path {
         &self.dir
     }
 
@@ -115,11 +111,44 @@ impl Storage {
 
     fn read_json<T: DeserializeOwned>(&self, file: &str) -> Option<T> {
         let path = self.dir.join(file);
-        let metadata = fs::metadata(&path).ok()?;
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+
+        let handle = options.open(path).ok()?;
+        let metadata = handle.metadata().ok()?;
         if !metadata.is_file() || metadata.len() > MAX_STATE_FILE_BYTES {
             return None;
         }
-        let bytes = fs::read(&path).ok()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return None;
+            }
+        }
+
+        let mut bytes = Vec::new();
+        handle
+            .take(MAX_STATE_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MAX_STATE_FILE_BYTES
+            || bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{')
+        {
+            return None;
+        }
         serde_json::from_slice(&bytes).ok()
     }
 
@@ -128,29 +157,12 @@ impl Storage {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         fs::create_dir_all(&self.dir)?;
 
-        let target = self.dir.join(file);
-        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let temp = self
-            .dir
-            .join(format!(".{file}.{}.{sequence}.tmp", process::id()));
-
-        let write_result = (|| -> io::Result<()> {
-            let mut handle = fs::File::create(&temp)?;
-            handle.write_all(&bytes)?;
-            handle.flush()?;
-            handle.sync_all()?;
-            Ok(())
-        })();
-
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&temp);
-            return Err(error);
-        }
-
-        if let Err(error) = replace_file(&temp, &target) {
-            let _ = fs::remove_file(&temp);
-            return Err(error);
-        }
+        let mut temp = tempfile::NamedTempFile::new_in(&self.dir)?;
+        temp.write_all(&bytes)?;
+        temp.flush()?;
+        temp.as_file().sync_all()?;
+        temp.persist(self.dir.join(file))
+            .map_err(|error| error.error)?;
 
         // Best-effort directory fsync makes the rename itself durable on Unix.
         #[cfg(unix)]
@@ -160,29 +172,6 @@ impl Storage {
 
         Ok(())
     }
-}
-
-#[cfg(windows)]
-fn replace_file(temp: &Path, target: &Path) -> io::Result<()> {
-    // Windows `MoveFileEx` without REPLACE_EXISTING is not enough here. First
-    // try a direct rename, then fall back to remove + rename. The window in
-    // which the target is absent is tiny and config writes are rare.
-    match fs::rename(temp, target) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            match fs::remove_file(target) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-            fs::rename(temp, target)
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn replace_file(temp: &Path, target: &Path) -> io::Result<()> {
-    fs::rename(temp, target)
 }
 
 #[cfg(test)]
@@ -213,15 +202,42 @@ mod tests {
             "{",
             "not json",
             "[]",
+            "[25]",
             "null",
             r#"{"cycle_minutes":"forty-five"}"#,
+            r#"{"cycle_minutes":-1}"#,
+            r#"{"thickness_px":-1}"#,
+            r#"{"sleep_reset_threshold_sec":-1}"#,
+            r#"{"opacity":NaN}"#,
+            r#"{"opacity":Infinity}"#,
+            r#"{"opacity":-Infinity}"#,
+            r#"{"opacity":1e400}"#,
             r#"{"edge":"../../etc/passwd"}"#,
         ] {
             let (_dir, storage) = temp_storage();
             fs::create_dir_all(storage.dir()).expect("create state dir");
             fs::write(storage.config_path(), body).expect("write corrupt config");
             assert_eq!(storage.load_config(), AppConfig::default(), "body: {body}");
+            assert_eq!(fs::read_to_string(storage.config_path()).unwrap(), body);
         }
+    }
+
+    #[test]
+    fn numeric_edge_cases_clamp_on_disk_without_discarding_valid_fields() {
+        let (_dir, storage) = temp_storage();
+        fs::create_dir_all(storage.dir()).unwrap();
+        fs::write(
+            storage.config_path(),
+            r#"{"cycle_minutes":0,"thickness_px":9999,"opacity":-5,"edge":"bottom"}"#,
+        )
+        .unwrap();
+        let cfg = storage.load_config();
+        assert_eq!(cfg.cycle_minutes, 5);
+        assert_eq!(cfg.thickness_px, 12);
+        assert_eq!(cfg.opacity, 0.15);
+        assert_eq!(cfg.edge, crate::config::Edge::Bottom);
+        storage.save_config(&cfg).unwrap();
+        assert_eq!(storage.load_config(), cfg);
     }
 
     #[test]
@@ -258,12 +274,75 @@ mod tests {
     fn oversized_config_is_ignored() {
         let (_dir, storage) = temp_storage();
         fs::create_dir_all(storage.dir()).expect("create state dir");
-        fs::write(
-            storage.config_path(),
-            vec![b' '; (MAX_STATE_FILE_BYTES + 1) as usize],
-        )
-        .expect("write large config");
+        let mut bytes = br#"{"cycle_minutes":25}"#.to_vec();
+        bytes.resize(MAX_STATE_FILE_BYTES as usize, b' ');
+        fs::write(storage.config_path(), &bytes).unwrap();
+        assert_eq!(storage.load_config().cycle_minutes, 25);
+        bytes.push(b' ');
+        fs::write(storage.config_path(), &bytes).unwrap();
         assert_eq!(storage.load_config(), AppConfig::default());
+        assert_eq!(fs::read(storage.config_path()).unwrap(), bytes);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn special_state_files_are_ignored() {
+        use std::{
+            ffi::CString,
+            os::unix::{ffi::OsStrExt, fs::symlink},
+        };
+
+        let (_dir, storage) = temp_storage();
+        fs::create_dir_all(storage.dir()).unwrap();
+        let other = storage.dir().join("other.json");
+        fs::write(&other, r#"{"cycle_minutes":25}"#).unwrap();
+        symlink(&other, storage.config_path()).unwrap();
+        assert_eq!(storage.load_config(), AppConfig::default());
+
+        let stats_path = CString::new(storage.stats_path().as_os_str().as_bytes()).unwrap();
+        // SAFETY: stats_path is a valid NUL-terminated path inside the fixture.
+        assert_eq!(unsafe { libc::mkfifo(stats_path.as_ptr(), 0o600) }, 0);
+        let today = date(2026, 12, 9);
+        assert_eq!(storage.load_stats(today), DailyStats::empty_for(today));
+    }
+
+    #[test]
+    fn failed_replace_keeps_the_destination_and_cleans_up_the_temp_file() {
+        let (_dir, storage) = temp_storage();
+        fs::create_dir_all(storage.config_path()).unwrap();
+        let existing = storage.config_path().join("existing.txt");
+        fs::write(&existing, "keep").unwrap();
+        assert!(storage.save_config(&AppConfig::default()).is_err());
+        assert_eq!(fs::read_to_string(existing).unwrap(), "keep");
+        assert_eq!(fs::read_dir(storage.dir()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sharing_violation_keeps_previous_config_and_allows_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let (_dir, storage) = temp_storage();
+        let old = AppConfig {
+            cycle_minutes: 25,
+            ..AppConfig::default()
+        };
+        let new = AppConfig {
+            cycle_minutes: 60,
+            ..AppConfig::default()
+        };
+        storage.save_config(&old).unwrap();
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(storage.config_path())
+            .unwrap();
+        assert!(storage.save_config(&new).is_err());
+        drop(handle);
+        assert_eq!(storage.load_config(), old);
+        storage.save_config(&new).unwrap();
+        assert_eq!(storage.load_config(), new);
+        assert_eq!(fs::read_dir(storage.dir()).unwrap().count(), 1);
     }
 
     #[test]
@@ -282,16 +361,7 @@ mod tests {
         storage.save_config(&cfg).expect("save config");
         assert_eq!(storage.load_config(), cfg);
 
-        let leftovers: Vec<_> = fs::read_dir(storage.dir())
-            .expect("read state dir")
-            .filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".tmp"))
-            .collect();
-        assert!(
-            leftovers.is_empty(),
-            "temporary files leaked: {leftovers:?}"
-        );
+        assert_eq!(fs::read_dir(storage.dir()).unwrap().count(), 1);
     }
 
     #[test]

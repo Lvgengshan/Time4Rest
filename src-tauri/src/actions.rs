@@ -1,39 +1,32 @@
 //! State transitions shared by IPC commands, tray items and global shortcuts.
 //!
-//! Every mutation happens under the single application mutex, then UI events,
-//! tray copy and native window visibility are updated outside the lock. This
-//! keeps the state machine consistent even when a shortcut, a tray click and a
-//! settings change arrive at the same time.
+//! Mutations and native side effects run in order on the event loop. No core
+//! lock is held while calling into the window or tray APIs.
 
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
-use chrono::{Local, NaiveDate};
+use chrono::Local;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
+    clock,
     hotkey::ShortcutAction,
     state::{AppState, CoreState},
-    storage::DailyStats,
     timer::TimerSnapshot,
     tray, window,
 };
 
 pub fn current_snapshot(app: &AppHandle) -> TimerSnapshot {
     let state = app.state::<AppState>();
-    let core = state.lock();
-    core.engine.snapshot_at(Instant::now())
+    let mut core = state.lock();
+    advance(&mut core, Instant::now())
 }
 
 pub fn tick_once(app: &AppHandle) {
-    let today = Local::now().date_naive();
     let (snapshot, config) = {
         let state = app.state::<AppState>();
         let mut core = state.lock();
-        let report = core.engine.tick(Instant::now(), SystemTime::now(), today);
-        if report.stats_changed {
-            persist_stats(&core, today);
-        }
-        (report.snapshot, core.config.clone())
+        (advance(&mut core, Instant::now()), core.config.clone())
     };
 
     emit_tick(app, &snapshot);
@@ -42,15 +35,14 @@ pub fn tick_once(app: &AppHandle) {
 }
 
 pub fn reset_timer(app: &AppHandle) -> TimerSnapshot {
-    let today = Local::now().date_naive();
     let snapshot = {
         let state = app.state::<AppState>();
         let mut core = state.lock();
-        let report = core.engine.reset(Instant::now(), SystemTime::now(), today);
-        if report.stats_changed {
-            persist_stats(&core, today);
-        }
-        report.snapshot
+        core.reset_timer(
+            Instant::now(),
+            clock::suspended_time(),
+            Local::now().date_naive(),
+        )
     };
 
     after_change(app, &snapshot);
@@ -61,8 +53,10 @@ pub fn toggle_pause(app: &AppHandle) -> TimerSnapshot {
     let snapshot = {
         let state = app.state::<AppState>();
         let mut core = state.lock();
-        core.engine.toggle_pause(Instant::now());
-        core.engine.snapshot_at(Instant::now())
+        let now = Instant::now();
+        advance(&mut core, now);
+        core.engine.toggle_pause(now);
+        core.engine.snapshot_at(now)
     };
 
     after_change(app, &snapshot);
@@ -70,31 +64,38 @@ pub fn toggle_pause(app: &AppHandle) -> TimerSnapshot {
 }
 
 pub fn toggle_visibility(app: &AppHandle) -> TimerSnapshot {
+    let state = app.state::<AppState>();
+    let visible = !state.lock().engine.is_visible();
+    let changed = window::set_bar_visible(app, visible).is_ok();
     let snapshot = {
-        let state = app.state::<AppState>();
         let mut core = state.lock();
-        core.engine.toggle_visibility();
-        core.engine.snapshot_at(Instant::now())
+        if changed {
+            core.engine.set_visible(visible);
+        }
+        advance(&mut core, Instant::now())
     };
 
-    window::set_bar_visible(app, snapshot.is_visible);
     after_change(app, &snapshot);
     snapshot
 }
 
 /// "投屏免打扰": pause the current round and hide the bar in one atomic step.
 pub fn pause_and_hide(app: &AppHandle) -> TimerSnapshot {
+    let hidden = window::set_bar_visible(app, false).is_ok();
     let snapshot = {
         let state = app.state::<AppState>();
         let mut core = state.lock();
+        let now = Instant::now();
+        advance(&mut core, now);
         if !core.engine.is_paused() {
-            core.engine.toggle_pause(Instant::now());
+            core.engine.toggle_pause(now);
         }
-        core.engine.set_visible(false);
-        core.engine.snapshot_at(Instant::now())
+        if hidden {
+            core.engine.set_visible(false);
+        }
+        core.engine.snapshot_at(now)
     };
 
-    window::set_bar_visible(app, false);
     after_change(app, &snapshot);
     snapshot
 }
@@ -123,7 +124,6 @@ fn after_change(app: &AppHandle, snapshot: &TimerSnapshot) {
     tray::sync(app);
 }
 
-fn persist_stats(core: &CoreState, today: NaiveDate) {
-    let stats = DailyStats::new(today, core.engine.rest_count());
-    let _ = core.storage.save_stats(&stats);
+fn advance(core: &mut CoreState, now: Instant) -> TimerSnapshot {
+    core.advance(now, clock::suspended_time(), Local::now().date_naive())
 }

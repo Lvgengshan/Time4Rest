@@ -9,6 +9,7 @@
 
 mod actions;
 mod autostart;
+mod clock;
 mod commands;
 mod config;
 mod hotkey;
@@ -19,8 +20,9 @@ mod tray;
 mod window;
 
 use std::{
+    sync::mpsc,
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use chrono::Local;
@@ -28,8 +30,11 @@ use tauri::Manager;
 
 pub fn run() {
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            window::show_settings(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().skip(1).any(|arg| arg == "--silent") {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || window::show_settings(&handle));
+            }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -37,45 +42,11 @@ pub fn run() {
             Some(vec!["--silent"]),
         ))
         .setup(|app| {
-            let handle = app.handle().clone();
-
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("time4rest"));
-            let storage = storage::Storage::new(data_dir);
-            let config = storage.load_config();
-            let today = Local::now().date_naive();
-            let stats = storage.load_stats(today);
-
-            let engine = timer::TimerEngine::new(
-                config.cycle_minutes,
-                config.sleep_reset_threshold_sec,
-                today,
-                Instant::now(),
-                SystemTime::now(),
-                stats.rest_count,
-            );
-            app.manage(state::AppState::new(
-                config.clone(),
-                engine,
-                storage,
-                hotkey::ShortcutStatus::default(),
-            ));
-
-            // Register after the state is managed so an extremely early
-            // shortcut cannot observe a missing state object.
-            let shortcut_status = hotkey::install(&handle, &config);
-            handle.state::<state::AppState>().lock().shortcut_status = shortcut_status;
-
-            window::setup(&handle, &config)?;
-            autostart::apply(&handle, config.launch_at_login);
-
-            let snapshot = actions::current_snapshot(&handle);
-            tray::setup(&handle, &snapshot, &config)?;
-            actions::emit_tick(&handle, &snapshot);
-
-            spawn_tick_thread(handle);
+            // Tauri panics when a setup callback returns Err.
+            if let Err(error) = start(app.handle()) {
+                eprintln!("Time4Rest failed to start: {error}");
+                app.handle().exit(1);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -100,10 +71,43 @@ pub fn run() {
         ]);
 
     if let Err(error) = builder.run(tauri::generate_context!()) {
-        // Never open a dialog or panic on startup failure; keep the process
-        // quiet and leave a diagnostic on stderr for local debugging.
         eprintln!("Time4Rest failed to start: {error}");
+        std::process::exit(1);
     }
+}
+
+fn start(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let storage = storage::Storage::new(app.path().app_data_dir()?);
+    let config = storage.load_config();
+    let today = Local::now().date_naive();
+    let stats = storage.load_stats(today);
+    let engine = timer::TimerEngine::new(
+        config.cycle_minutes,
+        config.sleep_reset_threshold_sec,
+        today,
+        Instant::now(),
+        clock::suspended_time(),
+        stats.rest_count,
+    );
+    app.manage(state::AppState::new(
+        config.clone(),
+        engine,
+        storage,
+        hotkey::ShortcutStatus::default(),
+    ));
+
+    window::setup(app, &config)?;
+    let snapshot = actions::current_snapshot(app);
+    tray::setup(app, &snapshot, &config)?;
+    window::set_bar_visible(app, true)?;
+
+    let shortcut_status = hotkey::install(app, &config);
+    app.state::<state::AppState>().lock().shortcut_status = shortcut_status;
+    autostart::apply(app, config.launch_at_login);
+    actions::emit_tick(app, &snapshot);
+
+    spawn_tick_thread(app.clone());
+    Ok(())
 }
 
 fn spawn_tick_thread(app: tauri::AppHandle) {
@@ -116,7 +120,21 @@ fn spawn_tick_thread(app: tauri::AppHandle) {
                 if next > now {
                     thread::sleep(next - now);
                 }
-                actions::tick_once(&app);
+                // Keep the tick and synchronous IPC commands on the same
+                // event loop. Wait for each tick so a busy UI cannot queue
+                // stale ticks or deadlock on cross-thread menu calls.
+                let (done, tick) = mpsc::channel();
+                let handle = app.clone();
+                if app
+                    .run_on_main_thread(move || {
+                        actions::tick_once(&handle);
+                        let _ = done.send(());
+                    })
+                    .is_err()
+                    || tick.recv().is_err()
+                {
+                    break;
+                }
 
                 next += Duration::from_secs(1);
                 let now = Instant::now();

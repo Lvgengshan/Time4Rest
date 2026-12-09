@@ -4,13 +4,13 @@
 //! `docs/PLAN.md` directly unit-testable:
 //!
 //! * elapsed time is driven by a monotonic [`Instant`];
-//! * a wall-clock jump larger than the configured threshold is treated as a
-//!   system sleep/wake and starts a fresh round without inflating the rest count;
+//! * a system suspend longer than the configured threshold starts a fresh
+//!   round without inflating the rest count;
 //! * a local calendar-day change clears the daily counter;
 //! * manual resets inside a three-second debounce window, or before the round has
 //!   run for a minute, never increment the counter.
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -90,17 +90,12 @@ pub fn reset_counts(elapsed: Duration, last_reset: Option<Instant>, now: Instant
     }
 }
 
-/// Returns whether a wall-clock gap should be treated as a sleep/wake event.
-pub fn is_sleep_gap(gap: Option<Duration>, threshold: Duration) -> bool {
-    gap.is_some_and(|gap| gap > threshold)
-}
-
 #[derive(Debug, Clone)]
 pub struct TimerEngine {
     target: Duration,
     elapsed: Duration,
     last_tick: Instant,
-    last_wall: SystemTime,
+    last_suspended: Option<Duration>,
     last_reset: Option<Instant>,
     paused: bool,
     visible: bool,
@@ -116,7 +111,7 @@ impl TimerEngine {
         sleep_threshold_sec: u64,
         today: NaiveDate,
         now: Instant,
-        wall: SystemTime,
+        suspended: Option<Duration>,
         rest_count: u32,
     ) -> Self {
         Self {
@@ -125,7 +120,7 @@ impl TimerEngine {
             ),
             elapsed: Duration::ZERO,
             last_tick: now,
-            last_wall: wall,
+            last_suspended: suspended,
             last_reset: None,
             paused: false,
             visible: true,
@@ -139,8 +134,13 @@ impl TimerEngine {
     }
 
     /// Advances the engine by the monotonic delta since the previous tick and
-    /// performs the wall-clock sleep and calendar-day checks.
-    pub fn tick(&mut self, now: Instant, wall: SystemTime, today: NaiveDate) -> TickReport {
+    /// checks suspended time and the local calendar day.
+    pub fn tick(
+        &mut self,
+        now: Instant,
+        suspended: Option<Duration>,
+        today: NaiveDate,
+    ) -> TickReport {
         let mut stats_changed = false;
         let mut date_rolled = false;
 
@@ -151,23 +151,21 @@ impl TimerEngine {
             date_rolled = true;
         }
 
-        let wall_gap = wall.duration_since(self.last_wall).ok();
-        let auto_reset = is_sleep_gap(wall_gap, self.sleep_threshold);
+        let auto_reset = suspended
+            .zip(self.last_suspended)
+            .is_some_and(|(current, last)| current.saturating_sub(last) > self.sleep_threshold);
+        self.last_suspended = suspended.or(self.last_suspended);
 
         if auto_reset {
             // A sleep/wake is not a rest: reset the round but never count it.
             self.elapsed = Duration::ZERO;
             self.last_reset = Some(now);
-            self.last_tick = now;
-        } else {
-            if !self.paused {
-                self.elapsed = self
-                    .elapsed
-                    .saturating_add(now.saturating_duration_since(self.last_tick));
-            }
-            self.last_tick = now;
+        } else if !self.paused {
+            self.elapsed = self
+                .elapsed
+                .saturating_add(now.saturating_duration_since(self.last_tick));
         }
-        self.last_wall = wall;
+        self.last_tick = now;
 
         TickReport {
             snapshot: self.snapshot_for(self.elapsed),
@@ -179,34 +177,21 @@ impl TimerEngine {
 
     /// Manual reset used by the tray, shortcut and IPC command. It always
     /// starts a fresh, running round: a previously paused timer is resumed.
-    pub fn reset(&mut self, now: Instant, wall: SystemTime, today: NaiveDate) -> ResetReport {
-        let mut stats_changed = false;
-        let mut date_rolled = false;
-
-        if today != self.today {
-            self.today = today;
-            self.rest_count = 0;
-            stats_changed = true;
-            date_rolled = true;
-        }
-
-        if !self.paused {
-            self.elapsed = self
-                .elapsed
-                .saturating_add(now.saturating_duration_since(self.last_tick));
-        }
-        self.last_tick = now;
-        self.last_wall = wall;
-
-        let elapsed = self.elapsed;
+    pub fn reset(
+        &mut self,
+        now: Instant,
+        suspended: Option<Duration>,
+        today: NaiveDate,
+    ) -> ResetReport {
+        let tick = self.tick(now, suspended, today);
         let debounced = self.last_reset.is_some_and(|last| {
             now.saturating_duration_since(last) < Duration::from_secs(RESET_DEBOUNCE_SECS)
         });
-        let counted = reset_counts(elapsed, self.last_reset, now);
+        let counted =
+            self.rest_count < u32::MAX && reset_counts(self.elapsed, self.last_reset, now);
 
         if counted {
-            self.rest_count = self.rest_count.saturating_add(1);
-            stats_changed = true;
+            self.rest_count += 1;
         }
 
         self.elapsed = Duration::ZERO;
@@ -219,8 +204,8 @@ impl TimerEngine {
             snapshot: self.snapshot_for(Duration::ZERO),
             counted,
             debounced,
-            date_rolled,
-            stats_changed,
+            date_rolled: tick.date_rolled,
+            stats_changed: tick.stats_changed || counted,
         }
     }
 
@@ -234,10 +219,6 @@ impl TimerEngine {
         }
         self.last_tick = now;
         self.paused = !self.paused;
-    }
-
-    pub fn toggle_visibility(&mut self) {
-        self.visible = !self.visible;
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -287,7 +268,6 @@ impl TimerEngine {
         self.paused
     }
 
-    #[cfg(test)]
     pub fn is_visible(&self) -> bool {
         self.visible
     }
@@ -323,14 +303,13 @@ mod tests {
     struct Harness {
         engine: TimerEngine,
         now: Instant,
-        wall: SystemTime,
-        today: NaiveDate,
+        wall: chrono::NaiveDateTime,
+        suspended: Duration,
     }
 
     impl Harness {
         fn new(cycle_minutes: u32, threshold_sec: u64, rest_count: u32) -> Self {
             let now = Instant::now();
-            let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(1_766_000_000);
             let today = day(2026, 12, 9);
             Self {
                 engine: TimerEngine::new(
@@ -338,12 +317,12 @@ mod tests {
                     threshold_sec,
                     today,
                     now,
-                    wall,
+                    Some(Duration::ZERO),
                     rest_count,
                 ),
                 now,
-                wall,
-                today,
+                wall: today.and_hms_opt(12, 0, 0).unwrap(),
+                suspended: Duration::ZERO,
             }
         }
 
@@ -361,7 +340,8 @@ mod tests {
         }
 
         fn tick(&mut self) -> TickReport {
-            self.engine.tick(self.now, self.wall, self.today)
+            self.engine
+                .tick(self.now, Some(self.suspended), self.wall.date())
         }
 
         fn tick_after_secs(&mut self, seconds: u64) -> TickReport {
@@ -370,7 +350,8 @@ mod tests {
         }
 
         fn reset(&mut self) -> ResetReport {
-            self.engine.reset(self.now, self.wall, self.today)
+            self.engine
+                .reset(self.now, Some(self.suspended), self.wall.date())
         }
 
         fn toggle_pause(&mut self) {
@@ -382,7 +363,13 @@ mod tests {
         }
 
         fn set_today(&mut self, date: NaiveDate) {
-            self.today = date;
+            self.wall = date.and_time(self.wall.time());
+        }
+
+        fn suspend(&mut self, seconds: u64) {
+            let sleep = Duration::from_secs(seconds);
+            self.wall += sleep;
+            self.suspended += sleep;
         }
     }
 
@@ -510,7 +497,7 @@ mod tests {
     #[test]
     fn visibility_is_orthogonal_to_pause() {
         let mut harness = Harness::new(45, 300, 0);
-        harness.engine.toggle_visibility();
+        harness.engine.set_visible(false);
         harness.advance_secs(4);
         let snap = harness.tick().snapshot;
         assert!(!snap.is_visible);
@@ -525,10 +512,11 @@ mod tests {
     }
 
     #[test]
-    fn wall_gap_above_threshold_auto_resets_without_counting() {
+    fn suspend_above_threshold_auto_resets_without_counting() {
         let mut harness = Harness::new(45, 300, 2);
         harness.tick_after_secs(10);
-        let report = harness.tick_after_secs(301);
+        harness.suspend(301);
+        let report = harness.tick();
         assert!(report.auto_reset);
         assert!(!report.stats_changed);
         assert_eq!(report.snapshot.elapsed_sec, 0);
@@ -540,12 +528,13 @@ mod tests {
     }
 
     #[test]
-    fn wall_gap_at_threshold_is_not_a_sleep_event() {
+    fn suspend_at_threshold_keeps_the_round() {
         let mut harness = Harness::new(45, 300, 0);
         harness.tick_after_secs(1);
-        let report = harness.tick_after_secs(300);
+        harness.suspend(300);
+        let report = harness.tick();
         assert!(!report.auto_reset);
-        assert_eq!(report.snapshot.elapsed_sec, 301);
+        assert_eq!(report.snapshot.elapsed_sec, 1);
     }
 
     #[test]
@@ -565,14 +554,52 @@ mod tests {
     }
 
     #[test]
+    fn ten_minute_clock_advance_does_not_reset_the_round() {
+        let mut harness = Harness::new(45, 300, 4);
+        harness.tick_after_secs(10);
+        harness.wall += Duration::from_secs(600);
+        let report = harness.tick_after_secs(1);
+        assert!(!report.auto_reset);
+        assert_eq!(report.snapshot.elapsed_sec, 11);
+        assert_eq!(report.snapshot.today_rest_count, 4);
+    }
+
+    #[test]
+    fn wake_before_manual_reset_does_not_count_the_pre_sleep_round() {
+        let mut harness = Harness::new(45, 300, 2);
+        harness.tick_after_secs(80);
+        harness.suspend(301);
+        let report = harness.reset();
+        assert!(!report.counted);
+        assert_eq!(report.snapshot.today_rest_count, 2);
+        assert_eq!(report.snapshot.elapsed_sec, 0);
+    }
+
+    #[test]
+    fn wake_preserves_paused_and_hidden_state() {
+        let mut harness = Harness::new(45, 300, 2);
+        harness.tick_after_secs(80);
+        harness.toggle_pause();
+        harness.engine.set_visible(false);
+        harness.suspend(301);
+        let report = harness.tick();
+        assert!(report.auto_reset);
+        assert!(report.snapshot.is_paused);
+        assert!(!report.snapshot.is_visible);
+        assert_eq!(report.snapshot.elapsed_sec, 0);
+        assert_eq!(report.snapshot.today_rest_count, 2);
+    }
+
+    #[test]
     fn calendar_day_change_clears_the_daily_count() {
         let mut harness = Harness::new(45, 300, 4);
-        harness.tick_after_secs(2);
-        harness.set_today(day(2026, 12, 10));
-        let report = harness.tick_after_secs(1);
+        harness.wall = day(2026, 12, 9).and_hms_opt(23, 59, 58).unwrap();
+        assert_eq!(harness.tick().snapshot.today_rest_count, 4);
+        let report = harness.tick_after_secs(4);
         assert!(report.date_rolled);
         assert!(report.stats_changed);
         assert_eq!(report.snapshot.today_rest_count, 0);
+        assert_eq!(report.snapshot.elapsed_sec, 4);
         assert_eq!(harness.engine.today(), day(2026, 12, 10));
     }
 
@@ -717,14 +744,16 @@ mod tests {
         // A threshold of zero is clamped to the documented minimum (60 s).
         let mut harness = Harness::new(45, 0, 0);
         harness.tick_after_secs(1);
-        let report = harness.tick_after_secs(60);
+        harness.suspend(60);
+        let report = harness.tick();
         assert!(!report.auto_reset);
         let report = harness.tick_after_secs(1);
         assert!(!report.auto_reset);
 
         let mut harness = Harness::new(45, 0, 0);
         harness.tick_after_secs(1);
-        let report = harness.tick_after_secs(61);
+        harness.suspend(61);
+        let report = harness.tick();
         assert!(report.auto_reset);
     }
 

@@ -87,7 +87,10 @@ function renderConfig(): void {
 }
 
 function renderCount(snapshot: TimerSnapshot): void {
-  todayCount.textContent = String(snapshot.today_rest_count);
+  const count = String(snapshot.today_rest_count);
+  if (todayCount.textContent !== count) {
+    todayCount.textContent = count;
+  }
 }
 
 function touch(delay = 140): void {
@@ -137,12 +140,12 @@ async function refreshShortcutStatus(): Promise<void> {
     const messages: string[] = [];
     if (status.reset_error) {
       messages.push(
-        "“立即休息”快捷键未生效，可能已被其他应用占用，已静默降级。",
+        "“立即休息”快捷键未生效，请检查格式或是否已被占用。",
       );
     }
     if (status.toggle_error) {
       messages.push(
-        "“显示 / 隐藏”快捷键未生效，可能已被其他应用占用，已静默降级。",
+        "“显示 / 隐藏”快捷键未生效，请检查格式或是否已被占用。",
       );
     }
     shortcutHint.hidden = messages.length === 0;
