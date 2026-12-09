@@ -53,7 +53,7 @@ body {
   background: linear-gradient(
     in oklch 90deg,
     var(--bar-green) 0%,
-    var(--bar-green) 45%,
+    var(--bar-green) 55%,
     var(--bar-yellow) 100%
   );
   clip-path: inset(

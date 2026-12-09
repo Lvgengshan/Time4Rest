@@ -1,21 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#26353a"/>
-      <stop offset="1" stop-color="#162024"/>
-    </linearGradient>
-    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#7fe6b8"/>
-      <stop offset="0.5" stop-color="#b6e48c"/>
-      <stop offset="1" stop-color="#f3cb69"/>
-    </linearGradient>
-  </defs>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
-  <!-- rhythm bar: track + progress -->
-  <rect x="192" y="224" width="640" height="40" rx="20" fill="#ffffff" fill-opacity="0.1"/>
-  <rect x="192" y="224" width="440" height="40" rx="20" fill="url(#bar)"/>
-  <!-- breathing rings -->
-  <circle cx="512" cy="600" r="210" fill="none" stroke="#7fe6b8" stroke-opacity="0.18" stroke-width="24"/>
-  <circle cx="512" cy="600" r="140" fill="none" stroke="#7fe6b8" stroke-opacity="0.4" stroke-width="24"/>
-  <circle cx="512" cy="600" r="70" fill="#7fe6b8"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="#1f2a2c"/>
+  <rect x="224" y="480" width="576" height="64" rx="32" fill="#ffffff" fill-opacity="0.12"/>
+  <rect x="224" y="480" width="352" height="64" rx="32" fill="#8fdcb8"/>
 </svg>

@@ -18,60 +18,27 @@ def hexc(h):
 
 
 def app(size=1024):
-    S = 1024 * SS
     k = SS
+    S = 1024 * k
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    # background gradient clipped to rounded square
-    bg = Image.new("RGBA", (S, S))
-    top, bot = hexc("#26353a"), hexc("#162024")
-    d = ImageDraw.Draw(bg)
-    for y in range(S):
-        d.line([(0, y), (S, y)], fill=lerp(top, bot, y / S) + (255,))
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([64 * k, 64 * k, 960 * k, 960 * k], 200 * k, fill=255)
-    img.paste(bg, (0, 0), mask)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([64 * k, 64 * k, 960 * k, 960 * k], 208 * k, fill=hexc("#1f2a2c") + (255,))
     ov = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(ov)
-    # track
-    d.rounded_rectangle([192 * k, 224 * k, 832 * k, 264 * k], 20 * k, fill=(255, 255, 255, 26))
-    # progress gradient
-    w, h = 440 * k, 40 * k
-    g = Image.new("RGBA", (w, h))
-    gd = ImageDraw.Draw(g)
-    stops = [(0, hexc("#7fe6b8")), (.5, hexc("#b6e48c")), (1, hexc("#f3cb69"))]
-    # gradient spans the element width (objectBoundingBox)
-    for x in range(w):
-        t = x / (w - 1)
-        c = lerp(stops[0][1], stops[1][1], t / .5) if t < .5 else lerp(stops[1][1], stops[2][1], (t - .5) / .5)
-        gd.line([(x, 0), (x, h)], fill=c + (255,))
-    m = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(m).rounded_rectangle([0, 0, w - 1, h - 1], 20 * k, fill=255)
-    prog = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    prog.paste(g, (192 * k, 224 * k), m)
-    # rings
-    def ring(r, sw, a):
-        d.ellipse([(512 - r - sw / 2) * k, (600 - r - sw / 2) * k, (512 + r + sw / 2) * k, (600 + r + sw / 2) * k],
-                  outline=(127, 230, 184, a), width=round(sw * k))
-    ring(210, 24, round(.18 * 255))
-    ring(140, 24, round(.4 * 255))
-    d.ellipse([(512 - 70) * k, (600 - 70) * k, (512 + 70) * k, (600 + 70) * k], fill=(127, 230, 184, 255))
-    img = Image.alpha_composite(Image.alpha_composite(img, ov), prog)
+    od = ImageDraw.Draw(ov)
+    od.rounded_rectangle([224 * k, 480 * k, 800 * k, 544 * k], 32 * k, fill=(255, 255, 255, 31))
+    od.rounded_rectangle([224 * k, 480 * k, 576 * k, 544 * k], 32 * k, fill=hexc("#8fdcb8") + (255,))
+    img = Image.alpha_composite(img, ov)
     return img.resize((size, size), Image.LANCZOS)
 
 
 def tray(size=32, color=(0, 0, 0)):
-    scale = 16 * SS * size // 32
-    S = size * scale // size * 1
-    S = 32 * scale // 1
+    k = 16 * size // 32 * SS // 2 or SS
+    k = size * SS // 32
+    S = 32 * k
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    k = scale
-    d.rounded_rectangle([3 * k, 5 * k, 29 * k, 9 * k], 2 * k, fill=color + (89,))
-    d.rounded_rectangle([3 * k, 5 * k, 20 * k, 9 * k], 2 * k, fill=color + (255,))
-    r, sw = 7, 2.2
-    d.ellipse([(16 - r - sw / 2) * k, (21 - r - sw / 2) * k, (16 + r + sw / 2) * k, (21 + r + sw / 2) * k],
-              outline=color + (140,), width=round(sw * k))
-    d.ellipse([13 * k, 18 * k, 19 * k, 24 * k], fill=color + (255,))
+    d.rounded_rectangle([3 * k, 13 * k, 29 * k, 19 * k], 3 * k, fill=color + (89,))
+    d.rounded_rectangle([3 * k, 13 * k, 19 * k, 19 * k], 3 * k, fill=color + (255,))
     return img.resize((size, size), Image.LANCZOS)
 
 
