@@ -2,7 +2,7 @@
   --bg: #f4f6f3;
   --bg-elevated: rgba(255, 255, 255, 0.78);
   --text: #1b211e;
-  --muted: #6b756f;
+  --muted: #566059;
   --line: rgba(23, 38, 30, 0.1);
   --accent: #5f8564;
   --accent-soft: rgba(122, 154, 126, 0.16);
@@ -16,7 +16,7 @@
     --bg: #151a18;
     --bg-elevated: rgba(33, 41, 37, 0.82);
     --text: #edf2ef;
-    --muted: #95a29a;
+    --muted: #a6b2ab;
     --line: rgba(235, 245, 239, 0.1);
     --accent: #8fb8d6;
     --accent-soft: rgba(107, 154, 196, 0.18);
@@ -40,6 +40,7 @@ body {
 }
 
 .settings {
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -261,7 +262,7 @@ body {
   font-size: 11px;
   text-align: right;
   background: color-mix(in oklch, var(--bg) 55%, transparent);
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in oklch, var(--text) 22%, transparent);
   border-radius: 7px;
 }
 
