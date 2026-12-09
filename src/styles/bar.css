@@ -10,14 +10,24 @@
   --bar-height: 4px;
   --bar-opacity: 0.85;
   --bar-progress: 0;
-  --bar-green: oklch(0.86 0.12 168);
-  --bar-yellow: oklch(0.86 0.14 82);
-  --bar-coral: oklch(0.76 0.14 25);
+  /* Palette B (light systems): sage -> honey -> terracotta */
+  --bar-green: #7a9a7e;
+  --bar-yellow: #e5b876;
+  --bar-coral: #e07a5f;
   --bar-radius: 999px;
   --bar-paused-opacity: 0.4;
   --bar-paused-saturation: 0.25;
   --bar-breathe-duration: 4s;
   background: transparent;
+}
+
+/* Palette F (dark systems): pale teal -> steel blue -> deep teal */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bar-green: #cce3de;
+    --bar-yellow: #6b9ac4;
+    --bar-coral: #1a535c;
+  }
 }
 
 html,
