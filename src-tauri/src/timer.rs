@@ -177,7 +177,8 @@ impl TimerEngine {
         }
     }
 
-    /// Manual reset used by the tray, shortcut and IPC command.
+    /// Manual reset used by the tray, shortcut and IPC command. It always
+    /// starts a fresh, running round: a previously paused timer is resumed.
     pub fn reset(&mut self, now: Instant, wall: SystemTime, today: NaiveDate) -> ResetReport {
         let mut stats_changed = false;
         let mut date_rolled = false;
@@ -210,6 +211,9 @@ impl TimerEngine {
 
         self.elapsed = Duration::ZERO;
         self.last_reset = Some(now);
+        // "Rest now" means the next round starts immediately, even when the
+        // user had paused the previous one.
+        self.paused = false;
 
         ResetReport {
             snapshot: self.snapshot_for(Duration::ZERO),
@@ -583,6 +587,43 @@ mod tests {
         assert_eq!(report.snapshot.elapsed_sec, 0);
         assert_eq!(report.snapshot.today_rest_count, 1);
         assert_eq!(report.snapshot.phase, Phase::Green);
+    }
+
+    #[test]
+    fn manual_reset_resumes_a_paused_round() {
+        let mut harness = Harness::new(45, 300, 0);
+        harness.advance_secs(61);
+        harness.tick();
+        harness.toggle_pause();
+        assert!(harness.snapshot().is_paused);
+
+        let report = harness.reset();
+        assert!(report.counted);
+        assert!(!report.snapshot.is_paused);
+        assert_eq!(report.snapshot.elapsed_sec, 0);
+
+        harness.advance_secs(5);
+        let snapshot = harness.tick().snapshot;
+        assert!(!snapshot.is_paused);
+        assert_eq!(snapshot.elapsed_sec, 5);
+    }
+
+    #[test]
+    fn short_paused_reset_starts_a_new_round_without_counting() {
+        let mut harness = Harness::new(45, 300, 0);
+        harness.advance_secs(10);
+        harness.tick();
+        harness.toggle_pause();
+        assert!(harness.snapshot().is_paused);
+
+        let report = harness.reset();
+        assert!(!report.counted);
+        assert!(!report.snapshot.is_paused);
+        assert_eq!(report.snapshot.elapsed_sec, 0);
+        assert_eq!(report.snapshot.today_rest_count, 0);
+
+        harness.advance_secs(3);
+        assert_eq!(harness.tick().snapshot.elapsed_sec, 3);
     }
 
     #[test]
