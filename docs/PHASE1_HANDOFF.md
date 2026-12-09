@@ -26,6 +26,7 @@
 - 命令：`get_state` / `get_config` / `update_config` / `reset_timer` / `toggle_pause` / `toggle_visibility` / `hide_settings_window` 均按契约命名与返回；新增只读 `get_shortcut_status` 仅用于设置页内联提示，不改变既有契约。
 - 配置范围 clamp：5–180 min、2–12 px、0.15–1.0、60–3600 s；非法 JSON/类型/枚举整体回退默认值，数值越界逐字段 clamp。
 - 计数规则：本地日期 `YYYY-MM-DD`；跨日清零并落盘；手动重置需本轮 ≥60 s 且距上次重置 ≥3 s 才累加；休眠唤醒重置不计数。
+- 重置语义：手动重置（托盘、全局快捷键、IPC）无论此前是否暂停，都会清零并**立即恢复计时**，直接开始新一轮；休眠唤醒的自动重置仍保持原有暂停状态，不擅自恢复。
 - 前端零外链、零 `fetch`/XHR/WebSocket、零 Notification/Audio API；Tauri CSP 为任务书指定字符串；`Cargo.toml` 无任何 HTTP 客户端依赖。
 
 ## 3. 验证记录
@@ -33,7 +34,7 @@
 在本机 macOS（Apple Silicon，Rust 1.100.1，Tauri 2.13.0）完成：
 
 ```text
-cargo test                 48 passed, 0 failed
+cargo test                 50 passed, 0 failed
 cargo check                clean (no warnings)
 cargo clippy --all-targets clean (no warnings)
 cargo check --target x86_64-pc-windows-msvc   clean
@@ -57,7 +58,7 @@ npm run tauri build        生成 bundled Time4Rest.app（release，3.63 MiB）
 1. **持久化文件位置**：macOS `~/Library/Application Support/com.time4rest.app/`，Windows `%APPDATA%\com.time4rest.app\`。
 2. **CSS 接口**：`src/styles/bar.css` 顶部定义 `--bar-height`、`--bar-opacity`、`--bar-progress`、`--bar-green`、`--bar-yellow`、`--bar-coral`；Phase 2 可直接替换配色/动效，不需要改 Rust。
 3. **设置页高度**：窗口按任务书固定 360×440，快捷键与自启区域在内容超出时可滚动；Phase 2 可压缩间距或做分组折叠，但请保留所有控件与 `settings.ts` 的元素 id。
-4. **图标**：`src-tauri/icons/app-icon.png` 为图标源文件，平台图标已生成；`tray.png` 为 macOS 模板托盘图标。Phase 2 可替换同名文件。
+4. **图标**：`src-tauri/icons/app-icon.png` 为图标源文件，平台图标已生成；`tray.png` 同时用于 macOS 模板托盘与 Windows 彩色托盘。Phase 2 可替换同名文件。
 5. **Cargo.lock 中的 `reqwest`/`hyper`**：它们仅来自 Tauri 对 iOS/tvOS 的 target-specific 依赖，不参与 macOS/Windows 构建。可用以下命令复核：
    ```bash
    cargo tree --target aarch64-apple-darwin -i reqwest   # nothing to print
@@ -70,4 +71,3 @@ npm run tauri build        生成 bundled Time4Rest.app（release，3.63 MiB）
 
 - 设置页的快捷键使用文本输入（`CommandOrControl+Shift+R` 形式），尚未做按键录制；Phase 2 可在不改变命令契约的前提下增强录入体验。
 - 托盘菜单使用 Tauri 默认原生外观；颜色/图标模板由 Phase 2 统一打磨。
-- 暂停状态下手动重置会保持暂停；若产品希望「立即休息」总是开始新的一轮，可在 Phase 2 产品评审后调整。
