@@ -2,8 +2,6 @@
 //! `get_shortcut_status` is an additive read-only helper for the inline
 //! conflict hint in the settings panel.
 
-use std::time::Instant;
-
 use tauri::{AppHandle, State};
 
 use crate::{
@@ -16,9 +14,8 @@ use crate::{
 };
 
 #[tauri::command]
-pub fn get_state(state: State<'_, AppState>) -> TimerSnapshot {
-    let core = state.lock();
-    core.engine.snapshot_at(Instant::now())
+pub fn get_state(app: AppHandle) -> TimerSnapshot {
+    actions::current_snapshot(&app)
 }
 
 #[tauri::command]
@@ -27,30 +24,37 @@ pub fn get_config(state: State<'_, AppState>) -> AppConfig {
 }
 
 #[tauri::command]
-pub fn update_config(app: AppHandle, state: State<'_, AppState>, patch: AppConfig) -> AppConfig {
+pub fn update_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    patch: AppConfig,
+) -> Result<AppConfig, String> {
     let config = patch.normalized();
-
-    let snapshot = {
+    let previous = {
         let mut core = state.lock();
-        core.config = config.clone();
-        core.engine.set_cycle_minutes(config.cycle_minutes);
-        core.engine
-            .set_sleep_threshold_secs(config.sleep_reset_threshold_sec);
-        let _ = core.storage.save_config(&config);
-        core.engine.snapshot_at(Instant::now())
+        let previous = core.config.clone();
+        core.update_config(config.clone())
+            .map_err(|error| error.to_string())?;
+        previous
     };
 
-    let status = hotkey::install(&app, &config);
-    state.lock().shortcut_status = status;
+    if previous.reset_shortcut != config.reset_shortcut
+        || previous.toggle_hide_shortcut != config.toggle_hide_shortcut
+    {
+        let status = hotkey::install(&app, &config);
+        state.lock().shortcut_status = status;
+    }
 
-    autostart::apply(&app, config.launch_at_login);
-    let _ = window::apply_bar_config(&app, &config);
+    if previous.launch_at_login != config.launch_at_login {
+        autostart::apply(&app, config.launch_at_login);
+    }
+    window::reposition_if_needed(&app, &config);
 
     actions::emit_config(&app, &config);
-    actions::emit_tick(&app, &snapshot);
+    actions::emit_tick(&app, &actions::current_snapshot(&app));
     tray::sync(&app);
 
-    config
+    Ok(config)
 }
 
 #[tauri::command]

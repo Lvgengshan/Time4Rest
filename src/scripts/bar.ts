@@ -7,17 +7,25 @@ import {
 } from "./ipc";
 
 const root = document.documentElement;
+let lastProgress: string | undefined;
 
 function applySnapshot(snapshot: TimerSnapshot): void {
+  if (!snapshot.is_visible) {
+    return;
+  }
   const ratio = Math.max(0, Math.min(snapshot.progress, 1));
-  root.style.setProperty("--bar-progress", ratio.toFixed(4));
-  root.style.setProperty("--elapsed-min", String(Math.floor(snapshot.elapsed_sec / 60)));
-  root.style.setProperty("--target-min", String(Math.floor(snapshot.target_sec / 60)));
-  root.style.setProperty("--rest-count", String(snapshot.today_rest_count));
-  root.dataset.phase = snapshot.phase;
-  root.dataset.paused = String(snapshot.is_paused);
-  root.dataset.visible = String(snapshot.is_visible);
-  root.dataset.overtime = String(snapshot.is_overtime);
+  const progress = ratio.toFixed(4);
+  if (lastProgress !== progress) {
+    root.style.setProperty("--bar-progress", progress);
+    lastProgress = progress;
+  }
+  if (root.dataset.phase !== snapshot.phase) {
+    root.dataset.phase = snapshot.phase;
+  }
+  const paused = String(snapshot.is_paused);
+  if (root.dataset.paused !== paused) {
+    root.dataset.paused = paused;
+  }
 }
 
 function applyConfig(config: AppConfig): void {

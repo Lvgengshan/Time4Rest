@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::{actions, config::AppConfig};
 
@@ -31,41 +31,52 @@ pub struct ShortcutStatus {
 /// the returned status instead of being propagated.
 pub fn install(app: &AppHandle, config: &AppConfig) -> ShortcutStatus {
     let manager = app.global_shortcut();
-    let _ = manager.unregister_all();
-
-    let mut status = ShortcutStatus::default();
-
-    match Shortcut::from_str(&config.reset_shortcut) {
-        Ok(shortcut) => {
-            let result = manager.on_shortcut(shortcut, |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    actions::handle_shortcut(app, ShortcutAction::Reset);
-                }
-            });
-            match result {
-                Ok(()) => status.reset_registered = true,
-                Err(error) => status.reset_error = Some(error.to_string()),
-            }
-        }
-        Err(error) => status.reset_error = Some(error.to_string()),
+    if let Err(error) = manager.unregister_all() {
+        return ShortcutStatus {
+            reset_error: Some(error.to_string()),
+            toggle_error: Some(error.to_string()),
+            ..ShortcutStatus::default()
+        };
     }
 
-    match Shortcut::from_str(&config.toggle_hide_shortcut) {
-        Ok(shortcut) => {
-            let result = manager.on_shortcut(shortcut, |app, _shortcut, event| {
+    let register = |shortcut: Shortcut, action| {
+        manager
+            .on_shortcut(shortcut, move |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
-                    actions::handle_shortcut(app, ShortcutAction::ToggleVisibility);
+                    let handle = app.clone();
+                    let _ =
+                        app.run_on_main_thread(move || actions::handle_shortcut(&handle, action));
                 }
-            });
-            match result {
-                Ok(()) => status.toggle_registered = true,
-                Err(error) => status.toggle_error = Some(error.to_string()),
-            }
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(shortcut)
+    };
+    let reset = parse_shortcut(&config.reset_shortcut)
+        .and_then(|shortcut| register(shortcut, ShortcutAction::Reset));
+    let toggle = parse_shortcut(&config.toggle_hide_shortcut).and_then(|shortcut| {
+        if reset
+            .as_ref()
+            .is_ok_and(|reset| reset.id() == shortcut.id())
+        {
+            return Err("Shortcut already assigned".into());
         }
-        Err(error) => status.toggle_error = Some(error.to_string()),
-    }
+        register(shortcut, ShortcutAction::ToggleVisibility)
+    });
 
-    status
+    ShortcutStatus {
+        reset_registered: reset.is_ok(),
+        toggle_registered: toggle.is_ok(),
+        reset_error: reset.err(),
+        toggle_error: toggle.err(),
+    }
+}
+
+fn parse_shortcut(accelerator: &str) -> Result<Shortcut, String> {
+    let shortcut = Shortcut::from_str(accelerator).map_err(|error| error.to_string())?;
+    if (shortcut.mods - Modifiers::SHIFT).is_empty() {
+        return Err("A global shortcut requires Command, Control, Alt or Super".into());
+    }
+    Ok(shortcut)
 }
 
 /// Human-readable accelerator for tray menu rows.
@@ -96,6 +107,15 @@ pub fn display_shortcut(accelerator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_shortcuts_cannot_capture_plain_typing() {
+        for shortcut in ["R", "Space", "Shift+R", "Shift+Space", "Unknown+R"] {
+            assert!(parse_shortcut(shortcut).is_err(), "{shortcut}");
+        }
+        assert!(parse_shortcut(crate::config::DEFAULT_RESET_SHORTCUT).is_ok());
+        assert!(parse_shortcut("Ctrl+Alt+R").is_ok());
+    }
 
     #[test]
     fn display_shortcut_is_compact_and_keeps_the_key() {

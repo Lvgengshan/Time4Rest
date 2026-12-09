@@ -15,6 +15,7 @@
     "windows": [
       {
         "label": "bar",
+        "create": false,
         "url": "bar.html",
         "title": "Time4Rest",
         "width": 1440,
@@ -33,12 +34,13 @@
         "visibleOnAllWorkspaces": true,
         "skipTaskbar": true,
         "shadow": false,
-        "visible": true,
+        "visible": false,
         "contentProtected": false,
         "noRedirectionBitmap": true
       },
       {
         "label": "settings",
+        "create": false,
         "url": "settings.html",
         "title": "Time4Rest 偏好设置",
         "width": 360,
@@ -73,6 +75,12 @@
     ],
     "macOS": {
       "minimumSystemVersion": "10.15"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      }
     }
   }
 }

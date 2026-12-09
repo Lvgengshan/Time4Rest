@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Minimal local capabilities for the rhythm bar and the settings panel.",
   "windows": ["bar", "settings"],
-  "permissions": ["core:default"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

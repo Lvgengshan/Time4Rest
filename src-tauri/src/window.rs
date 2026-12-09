@@ -7,9 +7,26 @@
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Manager, Url, WebviewWindowBuilder};
 
 use crate::config::{AppConfig, Edge};
+
+fn allows_navigation(label: &str, url: &Url, development: bool) -> bool {
+    let path = match label {
+        "bar" => "/bar.html",
+        "settings" => "/settings.html",
+        _ => return false,
+    };
+    if url.path() != path || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match (url.scheme(), url.host_str(), url.port()) {
+        ("tauri", Some("localhost"), None) => cfg!(not(windows)),
+        ("http" | "https", Some("tauri.localhost"), None) => cfg!(windows),
+        ("http", Some("localhost"), Some(1420)) => development,
+        _ => false,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarRect {
@@ -59,7 +76,8 @@ pub fn bar_rect(
         .clamp(1, i64::from(work_height.max(1))) as u32;
     let y = match edge {
         Edge::Top => work_y,
-        Edge::Bottom => work_y.saturating_add(work_height.saturating_sub(height) as i32),
+        Edge::Bottom => (i64::from(work_y) + i64::from(work_height.saturating_sub(height)))
+            .min(i64::from(i32::MAX)) as i32,
     };
     BarRect {
         x: work_x,
@@ -75,29 +93,18 @@ pub fn setup(app: &AppHandle, config: &AppConfig) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
 
-    if let Some(bar) = app.get_webview_window("bar") {
-        let _ = bar.set_shadow(false);
-        style_bar(&bar)?;
-        #[cfg(target_os = "macos")]
-        {
-            let _ = bar.set_visible_on_all_workspaces(true);
-        }
+    for window in &app.config().app.windows {
+        let label = window.label.clone();
+        WebviewWindowBuilder::from_config(app, window)?
+            .on_navigation(move |url| allows_navigation(&label, url, tauri::is_dev()))
+            .build()?;
     }
 
-    apply_bar_config(app, config)?;
-    Ok(())
-}
-
-/// Recomputes the bar geometry after a config change (edge/thickness).
-pub fn apply_bar_config(app: &AppHandle, config: &AppConfig) -> tauri::Result<()> {
     if let Some(rect) = primary_bar_rect(app, config) {
         apply_rect(app, rect)?;
         if let Some(state) = app.try_state::<WindowState>() {
             state.set(rect);
         }
-    }
-    if let Some(bar) = app.get_webview_window("bar") {
-        style_bar(&bar)?;
     }
     Ok(())
 }
@@ -121,14 +128,30 @@ pub fn reposition_if_needed(app: &AppHandle, config: &AppConfig) {
     }
 }
 
-pub fn set_bar_visible(app: &AppHandle, visible: bool) {
-    if let Some(bar) = app.get_webview_window("bar") {
-        if visible {
-            let _ = style_bar(&bar);
-            let _ = bar.show();
-        } else {
-            let _ = bar.hide();
-        }
+pub fn set_bar_visible(app: &AppHandle, visible: bool) -> tauri::Result<()> {
+    let bar = app
+        .get_webview_window("bar")
+        .ok_or_else(|| std::io::Error::other("Rhythm bar window is unavailable"))?;
+    set_native_bar_visible(&bar, visible)
+}
+
+#[cfg(not(windows))]
+fn set_native_bar_visible(bar: &tauri::WebviewWindow, visible: bool) -> tauri::Result<()> {
+    if !visible {
+        return bar.hide();
+    }
+
+    bar.set_ignore_cursor_events(true)?;
+    bar.set_focusable(false)?;
+    bar.set_always_on_top(true)?;
+    bar.set_skip_taskbar(true)?;
+    #[cfg(target_os = "macos")]
+    {
+        show_macos_bar(bar)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        bar.show()
     }
 }
 
@@ -164,46 +187,110 @@ fn apply_rect(app: &AppHandle, rect: BarRect) -> tauri::Result<()> {
     let Some(bar) = app.get_webview_window("bar") else {
         return Ok(());
     };
-    bar.set_size(PhysicalSize::new(rect.width, rect.height))?;
-    bar.set_position(PhysicalPosition::new(rect.x, rect.y))?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
+
+        let hwnd = bar_hwnd(&bar)?;
+        let width = i32::try_from(rect.width)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        let height = i32::try_from(rect.height)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        // SAFETY: The HWND belongs to a live webview on the event loop.
+        if unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                rect.x,
+                rect.y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        bar.set_size(tauri::PhysicalSize::new(rect.width, rect.height))?;
+        bar.set_position(tauri::PhysicalPosition::new(rect.x, rect.y))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn show_macos_bar(bar: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior as Behavior};
+
+    // SAFETY: The webview owns its NSWindow, and this function runs on the
+    // event loop. Borrow it only while the webview handle is live.
+    let window = unsafe { bar.ns_window()?.cast::<NSWindow>().as_ref() }
+        .ok_or_else(|| std::io::Error::other("Missing rhythm bar NSWindow"))?;
+    let mut behavior = window.collectionBehavior();
+    behavior.remove(
+        Behavior::MoveToActiveSpace
+            | Behavior::Managed
+            | Behavior::Transient
+            | Behavior::ParticipatesInCycle
+            | Behavior::FullScreenPrimary
+            | Behavior::FullScreenNone,
+    );
+    window.setCollectionBehavior(
+        behavior
+            | Behavior::CanJoinAllSpaces
+            | Behavior::Stationary
+            | Behavior::FullScreenAuxiliary
+            | Behavior::IgnoresCycle,
+    );
+    window.setIgnoresMouseEvents(true);
+    window.orderFrontRegardless();
     Ok(())
 }
 
-fn style_bar(bar: &tauri::WebviewWindow) -> tauri::Result<()> {
-    bar.set_ignore_cursor_events(true)?;
-    bar.set_focusable(false)?;
-    bar.set_always_on_top(true)?;
-    bar.set_skip_taskbar(true)?;
-    #[cfg(target_os = "windows")]
-    enforce_windows_style(bar)?;
-    Ok(())
-}
-
-/// Adds the Windows extended styles explicitly. Tauri sets most of them from
-/// the window config, but enforcing them here also covers the hot-update path.
 #[cfg(target_os = "windows")]
-fn enforce_windows_style(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+fn bar_hwnd(window: &tauri::WebviewWindow) -> tauri::Result<windows_sys::Win32::Foundation::HWND> {
+    let hwnd = window.hwnd()?.0 as windows_sys::Win32::Foundation::HWND;
+    if hwnd.is_null() {
+        return Err(std::io::Error::other("Missing rhythm bar HWND").into());
+    }
+    Ok(hwnd)
+}
+
+/// Tao may show a previously hidden window with SW_SHOW, which activates it.
+/// Keep both visibility transitions on the non-activating Win32 path.
+#[cfg(windows)]
+fn set_native_bar_visible(window: &tauri::WebviewWindow, visible: bool) -> tauri::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SWP_SHOWWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT,
     };
 
-    let hwnd = window.hwnd()?.0;
+    let hwnd = bar_hwnd(window)?;
     let required =
-        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+        (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE)
+            as isize;
+    // SAFETY: The HWND belongs to a live webview on the event loop.
     unsafe {
-        let current = GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE);
-        SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, current | required as isize);
-        SetWindowPos(
-            hwnd as _,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
+        let visibility_flags = if visible {
+            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, current | required);
+            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & required != required {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            SWP_SHOWWINDOW | SWP_FRAMECHANGED
+        } else {
+            SWP_HIDEWINDOW | SWP_NOZORDER
+        };
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | visibility_flags;
+        if SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags) == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
     }
     Ok(())
 }
@@ -211,6 +298,46 @@ fn enforce_windows_style(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_stays_in_the_window_asset_or_the_development_server() {
+        let allowed = if cfg!(windows) {
+            "http://tauri.localhost/bar.html"
+        } else {
+            "tauri://localhost/bar.html"
+        };
+        let allowed = Url::parse(allowed).unwrap();
+        assert!(allows_navigation("bar", &allowed, false));
+        assert!(!allows_navigation("settings", &allowed, false));
+        let dev = Url::parse("http://localhost:1420/settings.html").unwrap();
+        assert!(allows_navigation("settings", &dev, true));
+        assert!(!allows_navigation("settings", &dev, false));
+        for url in [
+            "https://example.invalid/bar.html",
+            "https://tauri.localhost.example.invalid/bar.html",
+            "file:///bar.html",
+            "http://localhost:80/bar.html",
+            "http://name@localhost:1420/bar.html",
+        ] {
+            assert!(
+                !allows_navigation("bar", &Url::parse(url).unwrap(), true),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_dpi_work_areas_stay_inside_the_selected_monitor() {
+        for (scale, height) in [(1.0, 6), (1.25, 8), (1.5, 9), (2.0, 12)] {
+            let bottom = bar_rect(-1920, -100, 1920, 1040, scale, 6, Edge::Bottom);
+            assert_eq!(bottom.x, -1920);
+            assert_eq!(bottom.width, 1920);
+            assert_eq!(bottom.height, height);
+            assert_eq!(bottom.y + height as i32, 940);
+        }
+        let huge = bar_rect(0, 2, 100, u32::MAX, 1.0, 4, Edge::Bottom);
+        assert_eq!(huge.y, i32::MAX);
+    }
 
     #[test]
     fn top_edge_uses_the_work_area_top() {

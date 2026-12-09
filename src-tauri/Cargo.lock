@@ -3806,6 +3806,8 @@ name = "time4rest"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "libc",
+ "objc2-app-kit",
  "serde",
  "serde_json",
  "tauri",
