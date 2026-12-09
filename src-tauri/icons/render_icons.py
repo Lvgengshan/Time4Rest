@@ -26,7 +26,7 @@ def app(size=1024):
     ov = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     od = ImageDraw.Draw(ov)
     od.rounded_rectangle([224 * k, 480 * k, 800 * k, 544 * k], 32 * k, fill=(255, 255, 255, 31))
-    od.rounded_rectangle([224 * k, 480 * k, 576 * k, 544 * k], 32 * k, fill=hexc("#8fdcb8") + (255,))
+    od.rounded_rectangle([224 * k, 480 * k, 576 * k, 544 * k], 32 * k, fill=hexc("#7a9a7e") + (255,))
     img = Image.alpha_composite(img, ov)
     return img.resize((size, size), Image.LANCZOS)
 
