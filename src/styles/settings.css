@@ -2,10 +2,10 @@
   --bg: #f4f6f3;
   --bg-elevated: rgba(255, 255, 255, 0.78);
   --text: #1b211e;
-  --muted: #6b756f;
+  --muted: #566059;
   --line: rgba(23, 38, 30, 0.1);
-  --accent: #2f9d78;
-  --accent-soft: rgba(47, 157, 120, 0.12);
+  --accent: #5f8564;
+  --accent-soft: rgba(122, 154, 126, 0.16);
   --warning: #a8641f;
   --switch-off: rgba(23, 38, 30, 0.18);
   --shadow: 0 1px 2px rgba(20, 32, 26, 0.06);
@@ -16,10 +16,10 @@
     --bg: #151a18;
     --bg-elevated: rgba(33, 41, 37, 0.82);
     --text: #edf2ef;
-    --muted: #95a29a;
+    --muted: #a6b2ab;
     --line: rgba(235, 245, 239, 0.1);
-    --accent: #7ad9b0;
-    --accent-soft: rgba(122, 217, 176, 0.14);
+    --accent: #8fb8d6;
+    --accent-soft: rgba(107, 154, 196, 0.18);
     --warning: #e8bc7a;
     --switch-off: rgba(235, 245, 239, 0.22);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -40,6 +40,7 @@ body {
 }
 
 .settings {
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -64,12 +65,7 @@ body {
   height: 34px;
   margin-top: 2px;
   border-radius: 999px;
-  background: linear-gradient(
-    180deg,
-    #8fe3bb 0%,
-    #f4c96b 70%,
-    #ff8f7d 100%
-  );
+  background: var(--accent);
 }
 
 .brand__title {
@@ -166,6 +162,10 @@ body {
 .preset,
 .edge-option {
   flex: 1;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
   padding: 5px 0;
   color: var(--muted);
   font-size: 11px;
@@ -194,8 +194,50 @@ body {
 }
 
 .edge-option {
-  padding: 7px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 7px;
   font-size: 12px;
+}
+
+/* Mini "screen" showing where the bar sits. */
+.edge-preview {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 38px;
+  background: color-mix(in oklch, var(--text) 5%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.edge-preview i {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 3px;
+  background: var(--accent);
+  border-radius: 999px;
+  opacity: 0.6;
+  transition: opacity 160ms ease;
+}
+
+.edge-preview--top i {
+  top: 3px;
+}
+
+.edge-preview--bottom i {
+  bottom: 3px;
+}
+
+.edge-option[aria-pressed="true"] .edge-preview {
+  border-color: color-mix(in oklch, var(--accent) 55%, transparent);
+}
+
+.edge-option[aria-pressed="true"] .edge-preview i {
+  opacity: 1;
 }
 
 .shortcut-row {
@@ -220,7 +262,7 @@ body {
   font-size: 11px;
   text-align: right;
   background: color-mix(in oklch, var(--bg) 55%, transparent);
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in oklch, var(--text) 22%, transparent);
   border-radius: 7px;
 }
 
@@ -316,7 +358,8 @@ body {
 }
 
 .badge {
-  padding: 2px 6px;
+  padding: 2px 8px;
+  font-weight: 500;
   color: var(--accent);
   background: var(--accent-soft);
   border-radius: 999px;
@@ -329,6 +372,9 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .preset,
+  .edge-option,
+  .edge-preview i,
   .switch,
   .switch::after {
     transition: none;

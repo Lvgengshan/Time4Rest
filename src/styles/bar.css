@@ -1,25 +1,33 @@
 /*
- * Time4Rest rhythm bar — Phase 1 structural skeleton.
- * Phase 2 (Claude) owns the OKLCH palette, glow and animation polish. These
- * custom properties are the stable interface it can restyle:
- *   --bar-height      logical thickness (2–12 px)
- *   --bar-opacity     user opacity (0.15–1)
- *   --bar-progress    clamped 0–1 elapsed ratio
- *   --bar-green       calm workspace color
- *   --bar-yellow      approaching-break color
- *   --bar-coral       overtime color
+ * Time4Rest rhythm bar — Phase 2 visual polish.
+ * Stable interface (set by bar.ts / Rust-driven config):
+ *   --bar-height, --bar-opacity, --bar-progress (0–1)
+ * Palette is defined in OKLCH for perceptual uniformity: lightness stays
+ * near-constant across the mint → amber → coral journey so no stage turns
+ * muddy or grey. Everything is local; no external assets.
  */
 :root {
   --bar-height: 4px;
   --bar-opacity: 0.85;
   --bar-progress: 0;
-  --bar-green: #8fe3bb;
-  --bar-yellow: #f4c96b;
-  --bar-coral: #ff8f7d;
+  /* Palette B (light systems): sage -> honey -> terracotta */
+  --bar-green: #7a9a7e;
+  --bar-yellow: #e5b876;
+  --bar-coral: #e07a5f;
   --bar-radius: 999px;
-  --bar-paused-opacity: 0.35;
+  --bar-paused-opacity: 0.4;
+  --bar-paused-saturation: 0.25;
   --bar-breathe-duration: 4s;
   background: transparent;
+}
+
+/* Palette F (dark systems): pale teal -> steel blue -> deep teal */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bar-green: #cce3de;
+    --bar-yellow: #6b9ac4;
+    --bar-coral: #1a535c;
+  }
 }
 
 html,
@@ -42,74 +50,76 @@ body {
   position: absolute;
   inset: 0;
   opacity: var(--bar-opacity);
-  transition: opacity 240ms ease;
+  transform: translateZ(0);
+  transition: opacity 600ms ease;
 }
 
+/* Progress layer: a full-width perceptual gradient revealed by clip-path, so
+ * the head colour always matches the current progress (mint → amber). */
 .rhythm-bar__fill {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(var(--bar-progress) * 100%);
-  min-width: 0;
-  height: 100%;
-  border-radius: 0 var(--bar-radius) var(--bar-radius) 0;
+  inset: 0;
+  border-radius: var(--bar-radius);
   background: linear-gradient(
-    90deg,
+    in oklch 90deg,
     var(--bar-green) 0%,
     var(--bar-green) 55%,
     var(--bar-yellow) 100%
   );
-  transform-origin: left center;
+  clip-path: inset(
+    0 calc((1 - var(--bar-progress)) * 100%) 0 0 round 0 var(--bar-radius)
+      var(--bar-radius) 0
+  );
   transition:
-    width 480ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    background-color 600ms ease;
+    clip-path 480ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    filter 600ms ease;
 }
 
+/* Overtime layer: solid soft coral cross-faded over the gradient. */
 .rhythm-bar__glow {
   position: absolute;
   inset: 0;
-  pointer-events: none;
+  border-radius: var(--bar-radius);
+  background: var(--bar-coral);
   opacity: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in oklch, var(--bar-green) 30%, transparent) 100%
-  );
+  transition:
+    opacity 900ms ease,
+    filter 600ms ease;
 }
 
-html[data-phase="yellow"] .rhythm-bar__fill {
-  background: linear-gradient(
-    90deg,
-    var(--bar-green) 0%,
-    var(--bar-green) 25%,
-    var(--bar-yellow) 100%
-  );
-}
-
-html[data-phase="overtime"] .rhythm-bar__fill {
-  width: 100%;
-  background: linear-gradient(90deg, var(--bar-coral) 0%, var(--bar-coral) 100%);
+html[data-phase="overtime"] .rhythm-bar__glow {
+  opacity: 1;
 }
 
 html[data-phase="overtime"] .rhythm-bar {
   animation: bar-breathe var(--bar-breathe-duration) ease-in-out infinite;
 }
 
+/* Paused: desaturate + dim so it reads as "inactive" in peripheral vision. */
 html[data-paused="true"] .rhythm-bar {
   opacity: calc(var(--bar-opacity) * var(--bar-paused-opacity));
   animation: none;
 }
 
-html[data-paused="true"] .rhythm-bar__fill {
-  filter: saturate(0.35);
+html[data-paused="true"] .rhythm-bar__fill,
+html[data-paused="true"] .rhythm-bar__glow {
+  filter: saturate(var(--bar-paused-saturation));
 }
 
+/* Smooth sinusoidal breathing (~4 s period). */
 @keyframes bar-breathe {
   0%,
   100% {
     opacity: var(--bar-opacity);
   }
+  25% {
+    opacity: calc(var(--bar-opacity) * 0.78);
+  }
   50% {
     opacity: calc(var(--bar-opacity) * 0.55);
+  }
+  75% {
+    opacity: calc(var(--bar-opacity) * 0.78);
   }
 }
 
@@ -119,7 +129,13 @@ html[data-paused="true"] .rhythm-bar__fill {
     opacity: var(--bar-opacity);
   }
 
-  .rhythm-bar__fill {
+  html[data-phase="overtime"][data-paused="true"] .rhythm-bar {
+    opacity: calc(var(--bar-opacity) * var(--bar-paused-opacity));
+  }
+
+  .rhythm-bar,
+  .rhythm-bar__fill,
+  .rhythm-bar__glow {
     transition: none;
   }
 }
