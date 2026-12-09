@@ -65,10 +65,10 @@ body {
   margin-top: 2px;
   border-radius: 999px;
   background: linear-gradient(
-    180deg,
-    #8fe3bb 0%,
-    #f4c96b 70%,
-    #ff8f7d 100%
+    in oklch 180deg,
+    oklch(0.86 0.12 168) 0%,
+    oklch(0.86 0.14 82) 70%,
+    oklch(0.76 0.14 25) 100%
   );
 }
 
@@ -166,6 +166,10 @@ body {
 .preset,
 .edge-option {
   flex: 1;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
   padding: 5px 0;
   color: var(--muted);
   font-size: 11px;
@@ -194,8 +198,54 @@ body {
 }
 
 .edge-option {
-  padding: 7px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 7px;
   font-size: 12px;
+}
+
+/* Mini "screen" showing where the bar sits. */
+.edge-preview {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 38px;
+  background: color-mix(in oklch, var(--text) 5%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.edge-preview i {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 3px;
+  background: linear-gradient(
+    in oklch 90deg,
+    oklch(0.86 0.12 168),
+    oklch(0.86 0.14 82)
+  );
+  border-radius: 999px;
+  opacity: 0.6;
+  transition: opacity 160ms ease;
+}
+
+.edge-preview--top i {
+  top: 3px;
+}
+
+.edge-preview--bottom i {
+  bottom: 3px;
+}
+
+.edge-option[aria-pressed="true"] .edge-preview {
+  border-color: color-mix(in oklch, var(--accent) 55%, transparent);
+}
+
+.edge-option[aria-pressed="true"] .edge-preview i {
+  opacity: 1;
 }
 
 .shortcut-row {
@@ -316,7 +366,8 @@ body {
 }
 
 .badge {
-  padding: 2px 6px;
+  padding: 2px 8px;
+  font-weight: 500;
   color: var(--accent);
   background: var(--accent-soft);
   border-radius: 999px;
@@ -329,6 +380,9 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .preset,
+  .edge-option,
+  .edge-preview i,
   .switch,
   .switch::after {
     transition: none;
