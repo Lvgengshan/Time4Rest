@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        run: pnpm run build
+
+      - name: Verify zero network calls in built frontend
+        shell: bash
+        run: |
+          if grep -EIn '(https?://|WebSocket|XMLHttpRequest|\bfetch\s*\()' dist/ -r; then
+            echo "ERROR: Found disallowed network reference in dist/"
+            exit 1
+          fi
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust unit & redline tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Verify desktop dependency tree excludes HTTP clients
+        shell: bash
+        run: |
+          if cargo tree --manifest-path src-tauri/Cargo.toml -i reqwest 2>/dev/null | grep -q reqwest; then
+            echo "ERROR: reqwest found in desktop dependency graph"
+            exit 1
+          fi
+          if cargo tree --manifest-path src-tauri/Cargo.toml -i hyper 2>/dev/null | grep -q hyper; then
+            echo "ERROR: hyper found in desktop dependency graph"
+            exit 1
+          fi
