@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal local capabilities for the rhythm bar and the settings panel.",
+  "windows": ["bar", "settings"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Time4Rest 偏好设置</title>
+    <link rel="stylesheet" href="/styles/base.css" />
+    <link rel="stylesheet" href="/styles/settings.css" />
+  </head>
+  <body class="settings-body">
+    <main class="settings">
+      <header class="settings__header">
+        <div class="brand">
+          <span class="brand__mark" aria-hidden="true"></span>
+          <div>
+            <h1 class="brand__title">Time4Rest</h1>
+            <p class="brand__subtitle">静默节律条 · 余光感知久坐时长</p>
+          </div>
+        </div>
+        <button id="close-settings" class="close-button" type="button">完成</button>
+      </header>
+
+      <div class="settings__scroll">
+        <section class="group">
+          <div class="group__head">
+            <label for="cycle">单轮时长</label>
+            <output id="cycle-value" for="cycle">45 分钟</output>
+          </div>
+          <input
+            id="cycle"
+            class="range"
+            type="range"
+            min="5"
+            max="180"
+            step="1"
+            value="45"
+          />
+          <div class="presets" role="group" aria-label="常用时长">
+            <button class="preset" type="button" data-minutes="25">25m</button>
+            <button class="preset" type="button" data-minutes="45">45m</button>
+            <button class="preset" type="button" data-minutes="60">60m</button>
+          </div>
+        </section>
+
+        <section class="group">
+          <div class="group__head">
+            <span>贴边位置</span>
+            <span class="muted">主显示器</span>
+          </div>
+          <div class="edge-options" role="group" aria-label="贴边位置">
+            <button class="edge-option" type="button" data-edge="top" aria-pressed="true">
+              顶部
+            </button>
+            <button class="edge-option" type="button" data-edge="bottom" aria-pressed="false">
+              底部
+            </button>
+          </div>
+        </section>
+
+        <section class="group group--split">
+          <div class="field">
+            <div class="group__head">
+              <label for="thickness">粗细</label>
+              <output id="thickness-value" for="thickness">4 px</output>
+            </div>
+            <input
+              id="thickness"
+              class="range"
+              type="range"
+              min="2"
+              max="12"
+              step="1"
+              value="4"
+            />
+          </div>
+          <div class="field">
+            <div class="group__head">
+              <label for="opacity">透明度</label>
+              <output id="opacity-value" for="opacity">85%</output>
+            </div>
+            <input
+              id="opacity"
+              class="range"
+              type="range"
+              min="0.15"
+              max="1"
+              step="0.01"
+              value="0.85"
+            />
+          </div>
+        </section>
+
+        <section class="group">
+          <div class="group__head">
+            <span>全局快捷键</span>
+            <span class="muted">修改后自动保存</span>
+          </div>
+          <div class="shortcut-row">
+            <label for="reset-shortcut">立即休息</label>
+            <input
+              id="reset-shortcut"
+              class="shortcut-input"
+              type="text"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              aria-describedby="shortcut-format"
+            />
+          </div>
+          <div class="shortcut-row">
+            <label for="toggle-shortcut">显示 / 隐藏</label>
+            <input
+              id="toggle-shortcut"
+              class="shortcut-input"
+              type="text"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              aria-describedby="shortcut-format"
+            />
+          </div>
+          <p id="shortcut-format" class="hint">
+            格式示例：CommandOrControl+Shift+R
+          </p>
+          <p id="shortcut-hint" class="hint hint--warning" role="status" hidden></p>
+        </section>
+
+        <label class="switch-row" for="autostart">
+          <span>开机自启</span>
+          <input id="autostart" type="checkbox" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <footer class="settings__footer">
+        <span class="today-count">今日已休息 <strong id="today-count">0</strong> 次</span>
+        <span class="badge">纯本地运行 · 零联网</span>
+        <span id="save-status" class="save-status" role="status">本地已同步</span>
+      </footer>
+    </main>
+    <script type="module" src="/scripts/settings.ts"></script>
+  </body>
+</html>
