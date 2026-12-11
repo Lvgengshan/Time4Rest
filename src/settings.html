@@ -25,6 +25,11 @@
         <section class="group">
           <div class="group__head">
             <label for="cycle">单轮时长</label>
+            <div class="presets" role="group" aria-label="常用时长">
+              <button class="preset" type="button" data-minutes="25">25m</button>
+              <button class="preset" type="button" data-minutes="45">45m</button>
+              <button class="preset" type="button" data-minutes="60">60m</button>
+            </div>
             <output id="cycle-value" for="cycle">45 分钟</output>
           </div>
           <input
@@ -36,17 +41,11 @@
             step="1"
             value="45"
           />
-          <div class="presets" role="group" aria-label="常用时长">
-            <button class="preset" type="button" data-minutes="25">25m</button>
-            <button class="preset" type="button" data-minutes="45">45m</button>
-            <button class="preset" type="button" data-minutes="60">60m</button>
-          </div>
         </section>
 
-        <section class="group">
+        <section class="group group--inline">
           <div class="group__head">
             <span>贴边位置</span>
-            <span class="muted">主显示器</span>
           </div>
           <div class="edge-options" role="group" aria-label="贴边位置">
             <button class="edge-option" type="button" data-edge="top" aria-pressed="true">
@@ -63,7 +62,7 @@
         <section class="group">
           <div class="group__head">
             <span>超时提醒特效</span>
-            <span class="muted">超时后柔和渐显</span>
+            
           </div>
           <div class="effect-options" role="group" aria-label="超时提醒特效">
             <button
@@ -138,7 +137,7 @@
         <section class="group">
           <div class="group__head">
             <span>全局快捷键</span>
-            <span class="muted">修改后自动保存</span>
+            <span class="muted">如 CommandOrControl+Shift+R</span>
           </div>
           <div class="shortcut-row">
             <label for="reset-shortcut">立即休息</label>
@@ -164,7 +163,7 @@
               aria-describedby="shortcut-format"
             />
           </div>
-          <p id="shortcut-format" class="hint">
+          <p id="shortcut-format" class="sr-only">
             直接输入组合键，用 + 连接，例如 CommandOrControl+Shift+R
           </p>
           <p id="shortcut-hint" class="hint hint--warning" role="status" hidden></p>

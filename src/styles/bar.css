@@ -57,6 +57,16 @@ body {
   background: transparent;
 }
 
+#effect-canvas {
+  opacity: 0;
+}
+
+/* Smooth ~600 ms fade-in on entering overtime; leaving clears instantly. */
+#effect-canvas.is-on {
+  opacity: 1;
+  transition: opacity 600ms ease;
+}
+
 /* The color strip must stay pinned to the physical screen edge even when the
  * transparent window expands to host the overtime particle canvas. */
 .rhythm-bar {

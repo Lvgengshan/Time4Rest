@@ -6,7 +6,12 @@ import {
   type TimerSnapshot,
 } from "./ipc";
 
+import { EdgeEffects } from "./effects";
+
 const root = document.documentElement;
+const canvas = document.getElementById("effect-canvas") as HTMLCanvasElement;
+const effects = new EdgeEffects(canvas);
+let thickness = 4;
 let lastProgress: string | undefined;
 
 function applySnapshot(snapshot: TimerSnapshot): void {
@@ -23,6 +28,10 @@ function applySnapshot(snapshot: TimerSnapshot): void {
   if (root.dataset.paused !== paused) {
     root.dataset.paused = paused;
   }
+  effects.update({
+    overtime: snapshot.is_overtime && !snapshot.is_paused && snapshot.is_visible,
+    overtimeSec: snapshot.overtime_sec,
+  });
   const overtimeSec = String(snapshot.overtime_sec);
   if (root.dataset.overtimeSec !== overtimeSec) {
     root.dataset.overtimeSec = overtimeSec;
@@ -34,6 +43,12 @@ function applyConfig(config: AppConfig): void {
   root.style.setProperty("--bar-opacity", String(config.opacity));
   root.dataset.edge = config.edge;
   root.dataset.effect = config.overtime_effect;
+  thickness = config.thickness_px;
+  effects.update({
+    edge: config.edge,
+    effect: config.overtime_effect,
+    barHeight: thickness,
+  });
 }
 
 async function boot(): Promise<void> {

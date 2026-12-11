@@ -104,8 +104,8 @@ body {
 }
 
 .group {
-  padding: 11px 12px;
-  margin-bottom: 9px;
+  padding: 8px 11px;
+  margin-bottom: 6px;
   background: var(--bg-elevated);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -127,7 +127,7 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   font-size: 12px;
   font-weight: 550;
 }
@@ -195,10 +195,11 @@ body {
 
 .edge-option {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
-  padding: 8px 0 7px;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 0;
   font-size: 12px;
 }
 
@@ -206,8 +207,8 @@ body {
 .edge-preview {
   position: relative;
   display: block;
-  width: 64px;
-  height: 38px;
+  width: 40px;
+  height: 24px;
   background: color-mix(in oklch, var(--text) 5%, transparent);
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -250,8 +251,8 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 7px 0 6px;
+  gap: 4px;
+  padding: 6px 0 5px;
   color: var(--muted);
   font-size: 11px;
   background: transparent;
@@ -277,24 +278,59 @@ body {
 .effect-preview {
   position: relative;
   display: block;
-  width: 58px;
-  height: 30px;
+  width: 46px;
+  height: 22px;
   overflow: hidden;
   background: color-mix(in oklch, var(--text) 5%, transparent);
   border: 1px solid var(--line);
   border-radius: 5px;
 }
 
+/* Mini screen-edge hint: a thin bar along the top, particles drift away. */
+.effect-preview::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--fx, var(--accent));
+  opacity: 0.55;
+}
+
+.effect-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    transparent 40%,
+    color-mix(in oklch, var(--bg) 70%, transparent) 100%
+  );
+}
+
+.effect-preview--glow {
+  --fx: #e07a5f;
+}
+
+.effect-preview--snow {
+  --fx: #8fb4d8;
+}
+
+.effect-preview--rain {
+  --fx: #7c9fbf;
+}
+
 .effect-preview i {
   position: absolute;
   display: block;
-  background: var(--accent);
-  opacity: 0.62;
+  background: var(--fx, var(--accent));
+  opacity: 0.8;
 }
 
 .effect-preview--glow i {
   border-radius: 50%;
-  box-shadow: 0 0 5px var(--accent);
+  box-shadow: 0 0 5px var(--fx);
 }
 
 .effect-preview--glow i:nth-child(1) {
@@ -512,4 +548,119 @@ body {
   .switch::after {
     transition: none;
   }
+}
+
+/* ---- Compact layout: everything fits 360x480 without a scrollbar ---- */
+.settings__header {
+  padding: 12px 18px 8px;
+}
+
+.brand__subtitle {
+  margin-top: 1px;
+}
+
+.settings__scroll {
+  padding-bottom: 4px;
+}
+
+.group__head .presets {
+  flex: none;
+  gap: 4px;
+  margin: 0 auto 0 8px;
+}
+
+.group__head .preset {
+  flex: none;
+  padding: 1px 8px;
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.group--inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.group--inline .group__head {
+  margin: 0;
+}
+
+.group--inline .edge-options {
+  width: 168px;
+}
+
+.edge-option {
+  padding: 3px 0;
+  gap: 6px;
+}
+
+.edge-preview {
+  width: 26px;
+  height: 16px;
+}
+
+.edge-preview i {
+  left: 3px;
+  right: 3px;
+  height: 2px;
+}
+
+.edge-preview--top i {
+  top: 2px;
+}
+
+.edge-preview--bottom i {
+  bottom: 2px;
+}
+
+.effect-option {
+  flex-direction: row;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.effect-preview {
+  width: 32px;
+  height: 18px;
+}
+
+.effect-preview i {
+  transform-origin: center;
+  scale: 0.8;
+}
+
+.shortcut-row {
+  margin-bottom: 5px;
+}
+
+.shortcut-input {
+  padding: 3px 8px;
+}
+
+.switch-row {
+  padding: 8px 11px;
+  margin-bottom: 0;
+}
+
+.settings__footer {
+  padding: 7px 18px 9px;
+}
+
+.group {
+  margin-bottom: 4px;
+}
+
+.group__head {
+  margin-bottom: 4px;
+}
+
+.range {
+  height: 16px;
+}
+
+.settings__scroll {
+  padding-bottom: 0;
 }
