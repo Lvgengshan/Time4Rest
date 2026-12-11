@@ -35,9 +35,14 @@ const RAMP_LEN = 60; // seconds to glide from sparse to busy
 const DEPTH_NEAR = 160;
 const DEPTH_FAR = 220;
 
+// Glow follows the bar palette: B (coral/amber) on light systems, F (pale
+// teal / steel blue) on dark systems where the overtime strip is deep teal.
+const GLOW_LIGHT = { a: [224, 122, 95], b: [229, 184, 118] };
+const GLOW_DARK = { a: [204, 227, 222], b: [107, 154, 196] };
+
 const COLORS = {
-  glowA: [224, 122, 95], // soft coral
-  glowB: [229, 184, 118], // warm amber
+  glowA: GLOW_LIGHT.a,
+  glowB: GLOW_LIGHT.b,
   snow: [226, 238, 250],
   rain: [190, 212, 232],
 };
@@ -50,6 +55,7 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 export class EdgeEffects {
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  private readonly dark = window.matchMedia("(prefers-color-scheme: dark)");
   private state: EffectState = {
     overtime: false,
     edge: "top",
@@ -69,6 +75,17 @@ export class EdgeEffects {
     this.ctx = canvas.getContext("2d");
     window.addEventListener("resize", () => this.resize());
     this.motion.addEventListener("change", () => this.sync());
+    this.applyTheme();
+    this.dark.addEventListener("change", () => {
+      this.applyTheme();
+      if (this.motion.matches) this.sync();
+    });
+  }
+
+  private applyTheme(): void {
+    const g = this.dark.matches ? GLOW_DARK : GLOW_LIGHT;
+    COLORS.glowA = g.a;
+    COLORS.glowB = g.b;
   }
 
   update(next: Partial<EffectState>): void {
