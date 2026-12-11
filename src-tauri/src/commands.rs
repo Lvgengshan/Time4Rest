@@ -49,7 +49,7 @@ pub fn update_config(
         autostart::apply(&app, config.launch_at_login);
     }
     let snapshot = actions::current_snapshot(&app);
-    window::reposition_if_needed(&app, &config, &snapshot);
+    let _ = window::reposition_if_needed(&app, &config, &snapshot);
 
     actions::emit_config(&app, &config);
     actions::emit_tick(&app, &snapshot);

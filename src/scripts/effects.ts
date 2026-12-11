@@ -56,7 +56,7 @@ export class EdgeEffects {
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   private readonly dark = window.matchMedia("(prefers-color-scheme: dark)");
-  private state: EffectState = {
+  private readonly state: EffectState = {
     overtime: false,
     edge: "top",
     effect: "glow",
@@ -64,8 +64,7 @@ export class EdgeEffects {
     barHeight: 4,
   };
   private particles: Particle[] = [];
-  private raf = 0;
-  private running = false;
+  private raf: number | undefined;
   private lastFrame = 0;
   private w = 0;
   private h = 0;
@@ -73,13 +72,13 @@ export class EdgeEffects {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d");
-    window.addEventListener("resize", () => this.resize());
+    window.addEventListener("resize", () => {
+      if (this.raf !== undefined) this.resize();
+    });
+    document.addEventListener("visibilitychange", () => this.sync());
     this.motion.addEventListener("change", () => this.sync());
     this.applyTheme();
-    this.dark.addEventListener("change", () => {
-      this.applyTheme();
-      if (this.motion.matches) this.sync();
-    });
+    this.dark.addEventListener("change", () => this.applyTheme());
   }
 
   private applyTheme(): void {
@@ -91,7 +90,7 @@ export class EdgeEffects {
   update(next: Partial<EffectState>): void {
     const prevEffect = this.state.effect;
     const prevEdge = this.state.edge;
-    this.state = { ...this.state, ...next };
+    Object.assign(this.state, next);
     if (prevEffect !== this.state.effect || prevEdge !== this.state.edge) {
       this.particles = [];
     }
@@ -99,48 +98,29 @@ export class EdgeEffects {
   }
 
   private sync(): void {
-    const wanted = this.state.overtime;
-    if (!wanted) {
+    if (!this.ctx || !this.state.overtime || this.motion.matches || document.hidden) {
       this.stop();
       return;
     }
-    this.resize();
-    if (this.motion.matches) {
-      // Reduced motion: no frame loop, only a still, faint edge halo.
-      this.cancelFrame();
-      this.running = false;
-      this.canvas.classList.add("is-on");
-      this.draw(0, true);
-      return;
-    }
-    if (!this.running) {
-      this.running = true;
+    if (this.raf === undefined) {
       this.lastFrame = 0;
-      this.particles = [];
+      this.resize();
       this.canvas.classList.add("is-on");
       this.raf = requestAnimationFrame(this.loop);
     }
   }
 
   private stop(): void {
-    this.cancelFrame();
-    this.running = false;
+    if (this.raf === undefined) return;
+    cancelAnimationFrame(this.raf);
+    this.raf = undefined;
     this.particles = [];
     this.canvas.classList.remove("is-on");
-    this.clear();
-  }
-
-  private cancelFrame(): void {
-    if (this.raf) {
-      cancelAnimationFrame(this.raf);
-      this.raf = 0;
-    }
-  }
-
-  private clear(): void {
-    if (!this.ctx) return;
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    // Resetting the dimensions clears the bitmap and releases its storage.
+    this.canvas.width = 1;
+    this.canvas.height = 1;
+    this.w = 0;
+    this.h = 0;
   }
 
   private resize(): void {
@@ -161,7 +141,7 @@ export class EdgeEffects {
   }
 
   private depth(): number {
-    const max = Math.max(24, this.h - this.state.barHeight);
+    const max = Math.max(0, this.h - this.state.barHeight);
     return Math.min(max, lerp(DEPTH_NEAR, DEPTH_FAR, this.intensity()));
   }
 
@@ -206,10 +186,11 @@ export class EdgeEffects {
   private loop = (now: number): void => {
     this.raf = requestAnimationFrame(this.loop);
     if (now - this.lastFrame < FRAME_MS - 1) return;
+    if (Math.min(window.devicePixelRatio || 1, 3) !== this.dpr) this.resize();
     const dt = this.lastFrame ? Math.min((now - this.lastFrame) / 1000, 0.1) : FRAME_MS / 1000;
     this.lastFrame = now;
     this.step(dt);
-    this.draw(now, false);
+    this.draw(now);
   };
 
   private step(dt: number): void {
@@ -231,10 +212,9 @@ export class EdgeEffects {
     }
   }
 
-  private draw(now: number, still: boolean): void {
+  private draw(now: number): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    this.resize();
     const { w, h, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -244,8 +224,8 @@ export class EdgeEffects {
     const originY = top ? this.state.barHeight : h - this.state.barHeight;
     const depth = this.depth();
 
-    this.drawHalo(ctx, top, originY, dir, now, still);
-    if (still) return;
+    if (depth === 0) return;
+    this.drawHalo(ctx, top, originY, dir, now);
 
     const effect = this.state.effect;
     for (const p of this.particles) {
@@ -299,14 +279,13 @@ export class EdgeEffects {
     originY: number,
     dir: number,
     now: number,
-    still: boolean,
   ): void {
     const effect = this.state.effect;
     const c =
       effect === "snow" ? COLORS.snow : effect === "rain" ? COLORS.rain : COLORS.glowA;
-    const breathe = still ? 1 : 0.85 + 0.15 * Math.sin(now / 1000 / 4 * Math.PI * 2);
+    const breathe = 0.85 + 0.15 * Math.sin(now / 1000 / 4 * Math.PI * 2);
     const peak = (effect === "glow" ? 0.16 : 0.12) * breathe;
-    const reach = Math.min(34 + this.intensity() * 14, this.h);
+    const reach = Math.min(34 + this.intensity() * 14, this.h - this.state.barHeight);
     const edgeY = top ? 0 : this.h;
     const endY = originY + dir * reach;
     const g = ctx.createLinearGradient(0, edgeY, 0, endY);

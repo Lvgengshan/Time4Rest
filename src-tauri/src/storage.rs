@@ -241,6 +241,51 @@ mod tests {
     }
 
     #[test]
+    fn migrating_overtime_effect_preserves_the_rest_of_the_file() {
+        use crate::config::{Edge, OvertimeEffect};
+
+        let (_dir, storage) = temp_storage();
+        fs::create_dir_all(storage.dir()).unwrap();
+        let expected = AppConfig {
+            cycle_minutes: 25,
+            edge: Edge::Bottom,
+            thickness_px: 9,
+            opacity: 0.5,
+            launch_at_login: true,
+            reset_shortcut: "Ctrl+Alt+R".into(),
+            toggle_hide_shortcut: "Ctrl+Alt+H".into(),
+            sleep_reset_threshold_sec: 600,
+            ..AppConfig::default()
+        };
+        let legacy = serde_json::to_string(&expected)
+            .unwrap()
+            .replace(r#","overtime_effect":"glow""#, "");
+        assert!(!legacy.contains("overtime_effect"));
+        let long = format!("\"{}\"", "x".repeat(256 * 1024));
+        let nested = format!("{}0{}", "[".repeat(200), "]".repeat(200));
+        for effect in [
+            None,
+            Some(r#""none""#),
+            Some("123"),
+            Some("1e400"),
+            Some(&long),
+            Some(&nested),
+        ] {
+            let mut input = legacy.clone();
+            if let Some(value) = effect {
+                input.pop();
+                input.push_str(&format!(r#","overtime_effect":{value}}}"#));
+            }
+            fs::write(storage.config_path(), &input).unwrap();
+            let loaded = storage.load_config();
+            assert_eq!(loaded, expected);
+            assert_eq!(fs::read_to_string(storage.config_path()).unwrap(), input);
+            storage.save_config(&loaded).unwrap();
+            assert_eq!(storage.load_config().overtime_effect, OvertimeEffect::Glow);
+        }
+    }
+
+    #[test]
     fn out_of_range_config_is_clamped_on_load() {
         let (_dir, storage) = temp_storage();
         fs::create_dir_all(storage.dir()).expect("create state dir");

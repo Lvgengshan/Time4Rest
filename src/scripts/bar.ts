@@ -11,10 +11,17 @@ import { EdgeEffects } from "./effects";
 const root = document.documentElement;
 const canvas = document.getElementById("effect-canvas") as HTMLCanvasElement;
 const effects = new EdgeEffects(canvas);
-let thickness = 4;
 let lastProgress: string | undefined;
 
 function applySnapshot(snapshot: TimerSnapshot): void {
+  const visible = String(snapshot.is_visible);
+  if (root.dataset.visible !== visible) {
+    root.dataset.visible = visible;
+  }
+  if (!snapshot.is_visible) {
+    effects.update({ overtime: false });
+    return;
+  }
   const ratio = Math.max(0, Math.min(snapshot.progress, 1));
   const progress = ratio.toFixed(4);
   if (lastProgress !== progress) {
@@ -29,13 +36,9 @@ function applySnapshot(snapshot: TimerSnapshot): void {
     root.dataset.paused = paused;
   }
   effects.update({
-    overtime: snapshot.is_overtime && !snapshot.is_paused && snapshot.is_visible,
+    overtime: snapshot.is_overtime && !snapshot.is_paused,
     overtimeSec: snapshot.overtime_sec,
   });
-  const overtimeSec = String(snapshot.overtime_sec);
-  if (root.dataset.overtimeSec !== overtimeSec) {
-    root.dataset.overtimeSec = overtimeSec;
-  }
 }
 
 function applyConfig(config: AppConfig): void {
@@ -43,19 +46,29 @@ function applyConfig(config: AppConfig): void {
   root.style.setProperty("--bar-opacity", String(config.opacity));
   root.dataset.edge = config.edge;
   root.dataset.effect = config.overtime_effect;
-  thickness = config.thickness_px;
   effects.update({
     edge: config.edge,
     effect: config.overtime_effect,
-    barHeight: thickness,
+    barHeight: config.thickness_px,
   });
 }
 
 async function boot(): Promise<void> {
-  applyConfig(await api.getConfig());
-  applySnapshot(await api.getState());
-  await onTick(applySnapshot);
-  await onConfigChanged(applyConfig);
+  let receivedConfig = false;
+  let receivedTick = false;
+  await Promise.all([
+    onConfigChanged((config) => {
+      receivedConfig = true;
+      applyConfig(config);
+    }),
+    onTick((snapshot) => {
+      receivedTick = true;
+      applySnapshot(snapshot);
+    }),
+  ]);
+  const [config, snapshot] = await Promise.all([api.getConfig(), api.getState()]);
+  if (!receivedConfig) applyConfig(config);
+  if (!receivedTick) applySnapshot(snapshot);
 }
 
 void boot().catch((error: unknown) => {

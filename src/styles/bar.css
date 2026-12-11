@@ -18,6 +18,8 @@
   --bar-paused-opacity: 0.4;
   --bar-paused-saturation: 0.25;
   --bar-breathe-duration: 4s;
+  --bar-halo: rgb(224 122 95 / 16%);
+  --bar-halo-direction: to bottom;
   background: transparent;
 }
 
@@ -27,6 +29,7 @@
     --bar-green: #cce3de;
     --bar-yellow: #6b9ac4;
     --bar-coral: #1a535c;
+    --bar-halo: rgb(204 227 222 / 16%);
   }
 }
 
@@ -55,9 +58,6 @@ body {
   height: 100%;
   pointer-events: none;
   background: transparent;
-}
-
-#effect-canvas {
   opacity: 0;
 }
 
@@ -123,8 +123,10 @@ html[data-phase="overtime"] .rhythm-bar__glow {
   opacity: 1;
 }
 
-html[data-phase="overtime"] .rhythm-bar {
-  animation: bar-breathe var(--bar-breathe-duration) ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  html[data-phase="overtime"][data-visible="true"][data-paused="false"] .rhythm-bar {
+    animation: bar-breathe var(--bar-breathe-duration) ease-in-out infinite;
+  }
 }
 
 /* Paused: desaturate + dim so it reads as "inactive" in peripheral vision. */
@@ -156,18 +158,31 @@ html[data-paused="true"] .rhythm-bar__glow {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-phase="overtime"] .rhythm-bar {
-    animation: none;
-    opacity: var(--bar-opacity);
-  }
-
-  html[data-phase="overtime"][data-paused="true"] .rhythm-bar {
-    opacity: calc(var(--bar-opacity) * var(--bar-paused-opacity));
-  }
-
   .rhythm-bar,
   .rhythm-bar__fill,
   .rhythm-bar__glow {
     transition: none;
+  }
+
+  html[data-effect="snow"] {
+    --bar-halo: rgb(226 238 250 / 12%);
+  }
+
+  html[data-effect="rain"] {
+    --bar-halo: rgb(190 212 232 / 12%);
+  }
+
+  html[data-edge="bottom"] {
+    --bar-halo-direction: to top;
+    --bar-halo-inset: auto 0 0;
+  }
+
+  html[data-phase="overtime"][data-visible="true"][data-paused="false"] .bar-body::before {
+    content: "";
+    position: absolute;
+    inset: var(--bar-halo-inset, 0 0 auto);
+    height: min(100%, calc(var(--bar-height) + 34px));
+    background: linear-gradient(var(--bar-halo-direction), var(--bar-halo), transparent);
+    pointer-events: none;
   }
 }
