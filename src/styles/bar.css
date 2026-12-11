@@ -46,12 +46,34 @@ body {
   cursor: default;
 }
 
-.rhythm-bar {
-  position: absolute;
+#effect-canvas {
+  position: fixed;
   inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background: transparent;
+}
+
+/* The color strip must stay pinned to the physical screen edge even when the
+ * transparent window expands to host the overtime particle canvas. */
+.rhythm-bar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: var(--bar-height);
   opacity: var(--bar-opacity);
   transform: translateZ(0);
   transition: opacity 600ms ease;
+}
+
+html[data-edge="bottom"] .rhythm-bar {
+  top: auto;
+  bottom: 0;
 }
 
 /* Progress layer: a full-width perceptual gradient revealed by clip-path, so

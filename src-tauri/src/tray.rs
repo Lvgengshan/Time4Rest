@@ -220,6 +220,7 @@ mod tests {
         TimerSnapshot {
             elapsed_sec: 24 * 60,
             target_sec: 45 * 60,
+            overtime_sec: 0,
             progress: 24.0 / 45.0,
             phase: Phase::Green,
             is_overtime: false,

@@ -3,12 +3,14 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Edge = "top" | "bottom";
 export type Phase = "green" | "yellow" | "overtime";
+export type OvertimeEffect = "glow" | "snow" | "rain";
 
 export interface AppConfig {
   cycle_minutes: number;
   edge: Edge;
   thickness_px: number;
   opacity: number;
+  overtime_effect: OvertimeEffect;
   launch_at_login: boolean;
   reset_shortcut: string;
   toggle_hide_shortcut: string;
@@ -18,6 +20,7 @@ export interface AppConfig {
 export interface TimerSnapshot {
   elapsed_sec: number;
   target_sec: number;
+  overtime_sec: number;
   progress: number;
   phase: Phase;
   is_overtime: boolean;

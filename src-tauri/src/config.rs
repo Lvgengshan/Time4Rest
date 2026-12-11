@@ -6,6 +6,7 @@
 //! panicking or producing an unbounded timer.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const DEFAULT_CYCLE_MINUTES: u32 = 45;
 pub const MIN_CYCLE_MINUTES: u32 = 5;
@@ -36,6 +37,36 @@ pub enum Edge {
     Bottom,
 }
 
+/// Ambient particle effect shown while the timer is overtime.
+///
+/// Deserialization is intentionally forgiving: v0.1 files have no field at
+/// all, and a damaged or future value must never invalidate the rest of the
+/// config. Unknown JSON values silently become [`OvertimeEffect::Glow`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OvertimeEffect {
+    #[default]
+    Glow,
+    Snow,
+    Rain,
+}
+
+impl<'de> Deserialize<'de> for OvertimeEffect {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(match Value::deserialize(deserializer)? {
+            Value::String(value) => match value.as_str() {
+                "snow" => OvertimeEffect::Snow,
+                "rain" => OvertimeEffect::Rain,
+                _ => OvertimeEffect::Glow,
+            },
+            _ => OvertimeEffect::Glow,
+        })
+    }
+}
+
 /// Shape persisted to `config.json`, exactly as specified in `AGENTS.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -44,6 +75,8 @@ pub struct AppConfig {
     pub edge: Edge,
     pub thickness_px: u32,
     pub opacity: f64,
+    #[serde(default)]
+    pub overtime_effect: OvertimeEffect,
     pub launch_at_login: bool,
     pub reset_shortcut: String,
     pub toggle_hide_shortcut: String,
@@ -57,6 +90,7 @@ impl Default for AppConfig {
             edge: Edge::Top,
             thickness_px: DEFAULT_THICKNESS_PX,
             opacity: DEFAULT_OPACITY,
+            overtime_effect: OvertimeEffect::default(),
             launch_at_login: false,
             reset_shortcut: DEFAULT_RESET_SHORTCUT.to_string(),
             toggle_hide_shortcut: DEFAULT_TOGGLE_HIDE_SHORTCUT.to_string(),
@@ -116,6 +150,7 @@ mod tests {
         assert_eq!(cfg.edge, Edge::Top);
         assert_eq!(cfg.thickness_px, 4);
         assert!((cfg.opacity - 0.85).abs() < f64::EPSILON);
+        assert_eq!(cfg.overtime_effect, OvertimeEffect::Glow);
         assert!(!cfg.launch_at_login);
         assert_eq!(cfg.reset_shortcut, "CommandOrControl+Shift+R");
         assert_eq!(cfg.toggle_hide_shortcut, "CommandOrControl+Shift+H");
@@ -190,6 +225,7 @@ mod tests {
         assert_eq!(value["edge"], "top");
         assert_eq!(value["thickness_px"], 4);
         assert_eq!(value["opacity"], 0.85);
+        assert_eq!(value["overtime_effect"], "glow");
         assert_eq!(value["launch_at_login"], false);
         assert_eq!(value["reset_shortcut"], "CommandOrControl+Shift+R");
         assert_eq!(value["toggle_hide_shortcut"], "CommandOrControl+Shift+H");
@@ -205,9 +241,76 @@ mod tests {
         assert_eq!(cfg.cycle_minutes, 25);
         assert_eq!(cfg.edge, Edge::Top);
         assert_eq!(cfg.thickness_px, DEFAULT_THICKNESS_PX);
+        assert_eq!(cfg.overtime_effect, OvertimeEffect::Glow);
         assert_eq!(
             cfg.sleep_reset_threshold_sec,
             DEFAULT_SLEEP_RESET_THRESHOLD_SEC
         );
+    }
+
+    #[test]
+    fn overtime_effect_accepts_the_three_documented_values() {
+        for (raw, expected) in [
+            ("glow", OvertimeEffect::Glow),
+            ("snow", OvertimeEffect::Snow),
+            ("rain", OvertimeEffect::Rain),
+        ] {
+            let cfg: AppConfig = serde_json::from_str(&format!(
+                r#"{{"cycle_minutes":25,"overtime_effect":"{raw}"}}"#
+            ))
+            .expect("valid effect");
+            assert_eq!(cfg.cycle_minutes, 25);
+            assert_eq!(cfg.overtime_effect, expected);
+        }
+    }
+
+    #[test]
+    fn old_v0_1_config_without_overtime_effect_defaults_to_glow() {
+        let cfg: AppConfig =
+            serde_json::from_str(r#"{"cycle_minutes":25,"edge":"bottom"}"#).expect("v0.1 config");
+        assert_eq!(cfg.cycle_minutes, 25);
+        assert_eq!(cfg.edge, Edge::Bottom);
+        assert_eq!(cfg.overtime_effect, OvertimeEffect::Glow);
+    }
+
+    #[test]
+    fn invalid_overtime_effect_values_fall_back_without_losing_other_fields() {
+        for raw in [
+            r#""none""#,
+            r#""SNOW""#,
+            r#""very-long-invalid-value-that-must-not-break-the-config""#,
+            "123",
+            "-1",
+            "1.5",
+            "true",
+            "null",
+            "[]",
+            "[1,2]",
+            "{}",
+            r#"{"nested":"snow"}"#,
+        ] {
+            let json = format!(r#"{{"cycle_minutes":25,"edge":"bottom","overtime_effect":{raw}}}"#);
+            let cfg: AppConfig = serde_json::from_str(&json)
+                .unwrap_or_else(|error| panic!("config {json} failed: {error}"));
+            assert_eq!(cfg.cycle_minutes, 25, "input: {raw}");
+            assert_eq!(cfg.edge, Edge::Bottom, "input: {raw}");
+            assert_eq!(cfg.overtime_effect, OvertimeEffect::Glow, "input: {raw}");
+        }
+    }
+
+    #[test]
+    fn overtime_effect_serializes_as_lowercase_contract_strings() {
+        for (effect, expected) in [
+            (OvertimeEffect::Glow, "glow"),
+            (OvertimeEffect::Snow, "snow"),
+            (OvertimeEffect::Rain, "rain"),
+        ] {
+            let cfg = AppConfig {
+                overtime_effect: effect,
+                ..AppConfig::default()
+            };
+            let value = serde_json::to_value(cfg).expect("serialize");
+            assert_eq!(value["overtime_effect"], expected);
+        }
     }
 }

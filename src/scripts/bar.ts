@@ -10,9 +10,6 @@ const root = document.documentElement;
 let lastProgress: string | undefined;
 
 function applySnapshot(snapshot: TimerSnapshot): void {
-  if (!snapshot.is_visible) {
-    return;
-  }
   const ratio = Math.max(0, Math.min(snapshot.progress, 1));
   const progress = ratio.toFixed(4);
   if (lastProgress !== progress) {
@@ -26,12 +23,17 @@ function applySnapshot(snapshot: TimerSnapshot): void {
   if (root.dataset.paused !== paused) {
     root.dataset.paused = paused;
   }
+  const overtimeSec = String(snapshot.overtime_sec);
+  if (root.dataset.overtimeSec !== overtimeSec) {
+    root.dataset.overtimeSec = overtimeSec;
+  }
 }
 
 function applyConfig(config: AppConfig): void {
   root.style.setProperty("--bar-height", `${config.thickness_px}px`);
   root.style.setProperty("--bar-opacity", String(config.opacity));
   root.dataset.edge = config.edge;
+  root.dataset.effect = config.overtime_effect;
 }
 
 async function boot(): Promise<void> {

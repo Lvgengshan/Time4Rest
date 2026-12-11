@@ -96,8 +96,8 @@ fn start(app: &tauri::AppHandle) -> tauri::Result<()> {
         hotkey::ShortcutStatus::default(),
     ));
 
-    window::setup(app, &config)?;
     let snapshot = actions::current_snapshot(app);
+    window::setup(app, &config, &snapshot)?;
     tray::setup(app, &snapshot, &config)?;
     window::set_bar_visible(app, true)?;
 

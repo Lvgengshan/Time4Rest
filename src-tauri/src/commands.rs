@@ -48,10 +48,11 @@ pub fn update_config(
     if previous.launch_at_login != config.launch_at_login {
         autostart::apply(&app, config.launch_at_login);
     }
-    window::reposition_if_needed(&app, &config);
+    let snapshot = actions::current_snapshot(&app);
+    window::reposition_if_needed(&app, &config, &snapshot);
 
     actions::emit_config(&app, &config);
-    actions::emit_tick(&app, &actions::current_snapshot(&app));
+    actions::emit_tick(&app, &snapshot);
     tray::sync(&app);
 
     Ok(config)

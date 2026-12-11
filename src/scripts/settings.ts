@@ -4,6 +4,7 @@ import {
   onTick,
   type AppConfig,
   type Edge,
+  type OvertimeEffect,
   type TimerSnapshot,
 } from "./ipc";
 
@@ -32,6 +33,9 @@ const closeButton = byId<HTMLButtonElement>("close-settings");
 const edgeButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>(".edge-option"),
 );
+const effectButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>(".effect-option"),
+);
 const presetButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>(".preset"),
 );
@@ -41,6 +45,7 @@ const FALLBACK_CONFIG: AppConfig = {
   edge: "top",
   thickness_px: 4,
   opacity: 0.85,
+  overtime_effect: "glow",
   launch_at_login: false,
   reset_shortcut: "CommandOrControl+Shift+R",
   toggle_hide_shortcut: "CommandOrControl+Shift+H",
@@ -76,6 +81,11 @@ function renderConfig(): void {
 
   for (const button of edgeButtons) {
     const active = button.dataset.edge === config.edge;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  for (const button of effectButtons) {
+    const active = button.dataset.effect === config.overtime_effect;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   }
@@ -165,6 +175,16 @@ function setEdge(edge: Edge): void {
   touch(0);
 }
 
+function setOvertimeEffect(effect: OvertimeEffect): void {
+  config.overtime_effect = effect;
+  for (const button of effectButtons) {
+    const active = button.dataset.effect === effect;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  touch(0);
+}
+
 function bindAccelerator(
   input: HTMLInputElement,
   key: "reset_shortcut" | "toggle_hide_shortcut",
@@ -219,6 +239,15 @@ for (const button of edgeButtons) {
     const edge = button.dataset.edge;
     if (edge === "top" || edge === "bottom") {
       setEdge(edge);
+    }
+  });
+}
+
+for (const button of effectButtons) {
+  button.addEventListener("click", () => {
+    const effect = button.dataset.effect;
+    if (effect === "glow" || effect === "snow" || effect === "rain") {
+      setOvertimeEffect(effect);
     }
   });
 }

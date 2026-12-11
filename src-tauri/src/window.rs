@@ -9,7 +9,10 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager, Url, WebviewWindowBuilder};
 
-use crate::config::{AppConfig, Edge};
+use crate::{
+    config::{AppConfig, Edge},
+    timer::TimerSnapshot,
+};
 
 fn allows_navigation(label: &str, url: &Url, development: bool) -> bool {
     let path = match label {
@@ -57,7 +60,10 @@ impl WindowState {
     }
 }
 
-/// Pure geometry calculation, kept testable without a running app.
+/// Logical height of the transparent overtime particle canvas.
+pub const OVERTIME_CANVAS_HEIGHT_PX: u32 = 220;
+
+/// Collapsed bar geometry (kept as the v0.1-compatible entry point).
 pub fn bar_rect(
     work_x: i32,
     work_y: i32,
@@ -67,17 +73,39 @@ pub fn bar_rect(
     thickness_px: u32,
     edge: Edge,
 ) -> BarRect {
+    bar_rect_for_height(
+        work_x,
+        work_y,
+        work_width,
+        work_height,
+        scale_factor,
+        thickness_px,
+        edge,
+    )
+}
+
+/// Geometry for a logical height, with the physical DPI conversion and a
+/// clamp that keeps even absurd/corrupt values inside the work area.
+pub fn bar_rect_for_height(
+    work_x: i32,
+    work_y: i32,
+    work_width: u32,
+    work_height: u32,
+    scale_factor: f64,
+    height_px: u32,
+    edge: Edge,
+) -> BarRect {
     let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor
     } else {
         1.0
     };
-    let height = ((f64::from(thickness_px) * scale).round() as i64)
+    let height = ((f64::from(height_px) * scale).round() as i64)
         .clamp(1, i64::from(work_height.max(1))) as u32;
     let y = match edge {
         Edge::Top => work_y,
         Edge::Bottom => (i64::from(work_y) + i64::from(work_height.saturating_sub(height)))
-            .min(i64::from(i32::MAX)) as i32,
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     };
     BarRect {
         x: work_x,
@@ -87,7 +115,42 @@ pub fn bar_rect(
     }
 }
 
-pub fn setup(app: &AppHandle, config: &AppConfig) -> tauri::Result<()> {
+/// Geometry for the current timer state. The canvas expands only while the
+/// timer is overtime, visible and running; every other state leaves the window
+/// at the configured bar thickness.
+pub fn bar_rect_for_snapshot(
+    work_x: i32,
+    work_y: i32,
+    work_width: u32,
+    work_height: u32,
+    scale_factor: f64,
+    config: &AppConfig,
+    snapshot: &TimerSnapshot,
+) -> BarRect {
+    if snapshot.is_overtime && !snapshot.is_paused && snapshot.is_visible {
+        bar_rect_for_height(
+            work_x,
+            work_y,
+            work_width,
+            work_height,
+            scale_factor,
+            OVERTIME_CANVAS_HEIGHT_PX,
+            config.edge,
+        )
+    } else {
+        bar_rect(
+            work_x,
+            work_y,
+            work_width,
+            work_height,
+            scale_factor,
+            config.thickness_px,
+            config.edge,
+        )
+    }
+}
+
+pub fn setup(app: &AppHandle, config: &AppConfig, snapshot: &TimerSnapshot) -> tauri::Result<()> {
     let _ = app.manage(WindowState::default());
 
     #[cfg(target_os = "macos")]
@@ -100,7 +163,7 @@ pub fn setup(app: &AppHandle, config: &AppConfig) -> tauri::Result<()> {
             .build()?;
     }
 
-    if let Some(rect) = primary_bar_rect(app, config) {
+    if let Some(rect) = primary_bar_rect(app, config, snapshot) {
         apply_rect(app, rect)?;
         if let Some(state) = app.try_state::<WindowState>() {
             state.set(rect);
@@ -112,8 +175,8 @@ pub fn setup(app: &AppHandle, config: &AppConfig) -> tauri::Result<()> {
 /// Called once per tick. It only touches native windows when the cached
 /// geometry (including monitor size, position and scale) actually changed,
 /// which covers resolution and display changes without a dedicated event.
-pub fn reposition_if_needed(app: &AppHandle, config: &AppConfig) {
-    let Some(rect) = primary_bar_rect(app, config) else {
+pub fn reposition_if_needed(app: &AppHandle, config: &AppConfig, snapshot: &TimerSnapshot) {
+    let Some(rect) = primary_bar_rect(app, config, snapshot) else {
         return;
     };
     if let Some(state) = app.try_state::<WindowState>() {
@@ -169,17 +232,21 @@ pub fn hide_settings(app: &AppHandle) {
     }
 }
 
-fn primary_bar_rect(app: &AppHandle, config: &AppConfig) -> Option<BarRect> {
+fn primary_bar_rect(
+    app: &AppHandle,
+    config: &AppConfig,
+    snapshot: &TimerSnapshot,
+) -> Option<BarRect> {
     let monitor = app.primary_monitor().ok().flatten()?;
     let area = monitor.work_area();
-    Some(bar_rect(
+    Some(bar_rect_for_snapshot(
         area.position.x,
         area.position.y,
         area.size.width,
         area.size.height,
         monitor.scale_factor(),
-        config.thickness_px,
-        config.edge,
+        config,
+        snapshot,
     ))
 }
 
@@ -194,6 +261,7 @@ fn apply_rect(app: &AppHandle, rect: BarRect) -> tauri::Result<()> {
         };
 
         let hwnd = bar_hwnd(&bar)?;
+        ensure_windows_style(hwnd)?;
         let width = i32::try_from(rect.width)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
         let height = i32::try_from(rect.height)
@@ -218,7 +286,14 @@ fn apply_rect(app: &AppHandle, rect: BarRect) -> tauri::Result<()> {
     #[cfg(not(windows))]
     {
         bar.set_size(tauri::PhysicalSize::new(rect.width, rect.height))?;
-        bar.set_position(tauri::PhysicalPosition::new(rect.x, rect.y))
+        bar.set_position(tauri::PhysicalPosition::new(rect.x, rect.y))?;
+        #[cfg(target_os = "macos")]
+        {
+            // Geometry changes must not re-enable hit testing or focusability.
+            bar.set_ignore_cursor_events(true)?;
+            bar.set_focusable(false)?;
+        }
+        Ok(())
     }
 }
 
@@ -260,33 +335,45 @@ fn bar_hwnd(window: &tauri::WebviewWindow) -> tauri::Result<windows_sys::Win32::
     Ok(hwnd)
 }
 
-/// Tao may show a previously hidden window with SW_SHOW, which activates it.
-/// Keep both visibility transitions on the non-activating Win32 path.
-#[cfg(windows)]
-fn set_native_bar_visible(window: &tauri::WebviewWindow, visible: bool) -> tauri::Result<()> {
+#[cfg(target_os = "windows")]
+fn ensure_windows_style(hwnd: windows_sys::Win32::Foundation::HWND) -> tauri::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
-        SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT,
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
-    let hwnd = bar_hwnd(window)?;
     let required =
         (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE)
             as isize;
     // SAFETY: The HWND belongs to a live webview on the event loop.
     unsafe {
-        let visibility_flags = if visible {
-            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, current | required);
-            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & required != required {
-                return Err(std::io::Error::last_os_error().into());
-            }
-            SWP_SHOWWINDOW | SWP_FRAMECHANGED
-        } else {
-            SWP_HIDEWINDOW | SWP_NOZORDER
-        };
+        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, current | required);
+        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & required != required {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
+}
+
+/// Tao may show a previously hidden window with SW_SHOW, which activates it.
+/// Keep both visibility transitions on the non-activating Win32 path.
+#[cfg(windows)]
+fn set_native_bar_visible(window: &tauri::WebviewWindow, visible: bool) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    };
+
+    let hwnd = bar_hwnd(window)?;
+    ensure_windows_style(hwnd)?;
+    let visibility_flags = if visible {
+        SWP_SHOWWINDOW | SWP_FRAMECHANGED
+    } else {
+        SWP_HIDEWINDOW | SWP_NOZORDER
+    };
+    // SAFETY: The HWND belongs to a live webview on the event loop.
+    unsafe {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | visibility_flags;
         if SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags) == 0 {
             return Err(std::io::Error::last_os_error().into());
@@ -298,6 +385,25 @@ fn set_native_bar_visible(window: &tauri::WebviewWindow, visible: bool) -> tauri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timer::Phase;
+
+    fn timer_snapshot(overtime: bool, paused: bool, visible: bool) -> TimerSnapshot {
+        TimerSnapshot {
+            elapsed_sec: if overtime { 301 } else { 0 },
+            target_sec: 300,
+            overtime_sec: if overtime { 1 } else { 0 },
+            progress: if overtime { 301.0 / 300.0 } else { 0.0 },
+            phase: if overtime {
+                Phase::Overtime
+            } else {
+                Phase::Green
+            },
+            is_overtime: overtime,
+            is_paused: paused,
+            is_visible: visible,
+            today_rest_count: 0,
+        }
+    }
 
     #[test]
     fn navigation_stays_in_the_window_asset_or_the_development_server() {
@@ -393,5 +499,80 @@ mod tests {
     fn invalid_scale_falls_back_to_one() {
         let rect = bar_rect(0, 0, 100, 100, f64::NAN, 4, Edge::Top);
         assert_eq!(rect.height, 4);
+    }
+
+    #[test]
+    fn overtime_canvas_is_220_logical_px_at_every_supported_dpi() {
+        assert_eq!(OVERTIME_CANVAS_HEIGHT_PX, 220);
+        let top_config = AppConfig::default();
+        let bottom_config = AppConfig {
+            edge: Edge::Bottom,
+            ..AppConfig::default()
+        };
+        let snapshot = timer_snapshot(true, false, true);
+        for (scale, expected_height) in [(1.0, 220), (1.25, 275), (1.5, 330), (2.0, 440)] {
+            let top = bar_rect_for_snapshot(0, 25, 1920, 1400, scale, &top_config, &snapshot);
+            assert_eq!(top.height, expected_height, "scale {scale}");
+            assert_eq!(top.y, 25, "scale {scale}");
+            assert_eq!(top.x, 0);
+            assert_eq!(top.width, 1920);
+
+            let bottom = bar_rect_for_snapshot(0, 25, 1920, 1400, scale, &bottom_config, &snapshot);
+            assert_eq!(bottom.height, expected_height, "scale {scale}");
+            assert_eq!(
+                bottom.y,
+                25 + 1400 - expected_height as i32,
+                "scale {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn overtime_canvas_clamps_small_work_areas_and_keeps_negative_offsets() {
+        let config = AppConfig::default();
+        let snapshot = timer_snapshot(true, false, true);
+
+        let top = bar_rect_for_snapshot(-1920, -100, 1920, 150, 1.0, &config, &snapshot);
+        assert_eq!(top.height, 150);
+        assert_eq!(top.y, -100);
+        assert_eq!(top.x, -1920);
+
+        let tiny = bar_rect_for_snapshot(0, 0, 800, 200, 2.0, &config, &snapshot);
+        assert_eq!(tiny.height, 200);
+        assert_eq!(tiny.y, 0);
+    }
+
+    #[test]
+    fn overtime_canvas_anchors_to_the_selected_edge() {
+        let snapshot = timer_snapshot(true, false, true);
+        let top = bar_rect_for_snapshot(0, 24, 1000, 1000, 1.0, &AppConfig::default(), &snapshot);
+        assert_eq!(top.y, 24);
+
+        let bottom_config = AppConfig {
+            edge: Edge::Bottom,
+            ..AppConfig::default()
+        };
+        let bottom = bar_rect_for_snapshot(0, 24, 1000, 1000, 1.0, &bottom_config, &snapshot);
+        assert_eq!(bottom.y, 24 + 1000 - 220);
+        assert_eq!(bottom.height, 220);
+    }
+
+    #[test]
+    fn collapsed_geometry_wins_when_paused_hidden_or_on_time() {
+        let config = AppConfig::default();
+        for (overtime, paused, visible) in [
+            (false, false, true),
+            (true, true, true),
+            (true, false, false),
+            (true, true, false),
+        ] {
+            let snapshot = timer_snapshot(overtime, paused, visible);
+            let rect = bar_rect_for_snapshot(0, 30, 1920, 1080, 2.0, &config, &snapshot);
+            assert_eq!(
+                rect.height,
+                ((config.thickness_px as f64) * 2.0).round() as u32,
+                "overtime={overtime} paused={paused} visible={visible}"
+            );
+        }
     }
 }
