@@ -39,6 +39,7 @@ pub enum Phase {
 pub struct TimerSnapshot {
     pub elapsed_sec: u64,
     pub target_sec: u64,
+    pub overtime_sec: u64,
     pub progress: f64,
     pub phase: Phase,
     pub is_overtime: bool,
@@ -250,11 +251,13 @@ impl TimerEngine {
     fn snapshot_for(&self, elapsed: Duration) -> TimerSnapshot {
         let elapsed_sec = elapsed.as_secs();
         let target_sec = self.target.as_secs().max(1);
+        let overtime_sec = elapsed_sec.saturating_sub(target_sec);
         let progress = elapsed_sec as f64 / target_sec as f64;
         let phase = phase_for(elapsed_sec, target_sec);
         TimerSnapshot {
             elapsed_sec,
             target_sec,
+            overtime_sec,
             progress,
             phase,
             is_overtime: phase == Phase::Overtime,
@@ -268,6 +271,7 @@ impl TimerEngine {
         self.paused
     }
 
+    #[cfg(test)]
     pub fn is_visible(&self) -> bool {
         self.visible
     }
@@ -379,6 +383,7 @@ mod tests {
         let snapshot = harness.snapshot();
         assert_eq!(snapshot.elapsed_sec, 0);
         assert_eq!(snapshot.target_sec, 2700);
+        assert_eq!(snapshot.overtime_sec, 0);
         assert_eq!(snapshot.progress, 0.0);
         assert_eq!(snapshot.phase, Phase::Green);
         assert!(!snapshot.is_overtime);
@@ -420,6 +425,7 @@ mod tests {
         harness.advance_secs(1);
         let snap = harness.tick().snapshot;
         assert_eq!(snap.elapsed_sec, 300);
+        assert_eq!(snap.overtime_sec, 0);
         assert_eq!(snap.phase, Phase::Overtime);
         assert!(snap.is_overtime);
         assert!((snap.progress - 1.0).abs() < 1e-9);
@@ -432,6 +438,7 @@ mod tests {
         let snap = harness.tick().snapshot;
         assert_eq!(snap.elapsed_sec, 1350);
         assert_eq!(snap.target_sec, 2700);
+        assert_eq!(snap.overtime_sec, 0);
         assert!((snap.progress - 0.5).abs() < 1e-9);
         assert_eq!(snap.phase, Phase::Green);
         assert!(!snap.is_overtime);
@@ -443,6 +450,7 @@ mod tests {
         for key in [
             "elapsed_sec",
             "target_sec",
+            "overtime_sec",
             "progress",
             "phase",
             "is_overtime",
@@ -764,6 +772,20 @@ mod tests {
         let snap = harness.snapshot();
         assert_eq!(snap.phase, Phase::Overtime);
         assert!(snap.is_overtime);
+        assert_eq!(snap.overtime_sec, 60);
         assert!((snap.progress - 1.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn overtime_sec_starts_at_zero_on_target_and_tracks_the_overflow() {
+        let mut harness = Harness::new(5, 3600, 0);
+        harness.tick_after_secs(300);
+        assert_eq!(harness.snapshot().overtime_sec, 0);
+
+        harness.advance_secs(1);
+        assert_eq!(harness.tick().snapshot.overtime_sec, 1);
+
+        harness.advance_secs(180);
+        assert_eq!(harness.tick().snapshot.overtime_sec, 181);
     }
 }

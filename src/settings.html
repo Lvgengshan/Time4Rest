@@ -60,6 +60,48 @@
           </div>
         </section>
 
+        <section class="group">
+          <div class="group__head">
+            <span>超时提醒特效</span>
+            <span class="muted">超时后柔和渐显</span>
+          </div>
+          <div class="effect-options" role="group" aria-label="超时提醒特效">
+            <button
+              class="effect-option"
+              type="button"
+              data-effect="glow"
+              aria-pressed="true"
+            >
+              <span class="effect-preview effect-preview--glow" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </span>
+              <span class="effect-label">光点</span>
+            </button>
+            <button
+              class="effect-option"
+              type="button"
+              data-effect="snow"
+              aria-pressed="false"
+            >
+              <span class="effect-preview effect-preview--snow" aria-hidden="true">
+                <i></i><i></i><i></i><i></i>
+              </span>
+              <span class="effect-label">微雪</span>
+            </button>
+            <button
+              class="effect-option"
+              type="button"
+              data-effect="rain"
+              aria-pressed="false"
+            >
+              <span class="effect-preview effect-preview--rain" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </span>
+              <span class="effect-label">细雨</span>
+            </button>
+          </div>
+        </section>
+
         <section class="group group--split">
           <div class="field">
             <div class="group__head">
@@ -137,9 +179,8 @@
 
       <footer class="settings__footer">
         <span class="today-count">今日已休息 <strong id="today-count">0</strong> 次</span>
-        <span class="badge">纯本地运行 · 零联网</span>
-        <span id="save-status" class="save-status" role="status">本地已同步</span>
       </footer>
+      <span id="save-status" class="sr-only" role="status">本地已同步</span>
     </main>
     <script type="module" src="/scripts/settings.ts"></script>
   </body>

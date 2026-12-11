@@ -271,6 +271,38 @@ mod tests {
     }
 
     #[test]
+    fn legacy_and_invalid_overtime_effect_are_compatible_on_disk() {
+        let (_dir, storage) = temp_storage();
+        fs::create_dir_all(storage.dir()).expect("create state dir");
+
+        fs::write(
+            storage.config_path(),
+            r#"{"cycle_minutes":25,"edge":"bottom"}"#,
+        )
+        .expect("write v0.1 config");
+        let legacy = storage.load_config();
+        assert_eq!(legacy.cycle_minutes, 25);
+        assert_eq!(legacy.edge, crate::config::Edge::Bottom);
+        assert_eq!(legacy.overtime_effect, crate::config::OvertimeEffect::Glow);
+
+        for invalid in [r#""none""#, "123", "null", "[]", "{}"] {
+            fs::write(
+                storage.config_path(),
+                format!(r#"{{"cycle_minutes":25,"edge":"bottom","overtime_effect":{invalid}}}"#),
+            )
+            .expect("write invalid effect");
+            let cfg = storage.load_config();
+            assert_eq!(cfg.cycle_minutes, 25, "input: {invalid}");
+            assert_eq!(cfg.edge, crate::config::Edge::Bottom, "input: {invalid}");
+            assert_eq!(
+                cfg.overtime_effect,
+                crate::config::OvertimeEffect::Glow,
+                "input: {invalid}"
+            );
+        }
+    }
+
+    #[test]
     fn oversized_config_is_ignored() {
         let (_dir, storage) = temp_storage();
         fs::create_dir_all(storage.dir()).expect("create state dir");
@@ -353,6 +385,7 @@ mod tests {
             edge: crate::config::Edge::Bottom,
             thickness_px: 8,
             opacity: 0.5,
+            overtime_effect: crate::config::OvertimeEffect::Snow,
             launch_at_login: true,
             reset_shortcut: "Ctrl+Alt+R".into(),
             toggle_hide_shortcut: "Ctrl+Alt+H".into(),
