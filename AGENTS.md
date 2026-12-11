@@ -36,17 +36,19 @@ DeepSeek（后端实现）、Claude（UI 美化）、Codex（测试审计）必�
   "edge": "top",
   "thickness_px": 4,
   "opacity": 0.85,
+  "overtime_effect": "glow",
   "launch_at_login": false,
   "reset_shortcut": "CommandOrControl+Shift+R",
   "toggle_hide_shortcut": "CommandOrControl+Shift+H",
   "sleep_reset_threshold_sec": 300
 }
 ```
-合法范围校验（Rust 端强制 clamp，防损坏配置崩溃）：
+合法范围校验（Rust 端强制 clamp 与向后兼容，防损坏配置崩溃）：
 - `cycle_minutes`: `5..=180`（默认 `45`）
 - `edge`: `"top" | "bottom"`（默认 `"top"`）
 - `thickness_px`: `2..=12`（默认 `4`）
 - `opacity`: `0.15..=1.0`（默认 `0.85`）
+- `overtime_effect`: `"glow" | "snow" | "rain"`（默认 `"glow"`，必须使用 `#[serde(default)]` 兼容 v0.1 旧 `config.json`；非法值静默回退 `"glow"`）
 - `sleep_reset_threshold_sec`: `60..=3600`（默认 `300`）
 
 ### 3.2 每日计数模型 `DailyStats`（`stats.json`）
@@ -63,6 +65,7 @@ DeepSeek（后端实现）、Claude（UI 美化）、Codex（测试审计）必�
 {
   "elapsed_sec": 1350,
   "target_sec": 2700,
+  "overtime_sec": 0,
   "progress": 0.5,
   "phase": "green",
   "is_overtime": false,
@@ -71,6 +74,7 @@ DeepSeek（后端实现）、Claude（UI 美化）、Codex（测试审计）必�
   "today_rest_count": 3
 }
 ```
+- `overtime_sec`: `u64`，未超时为 `0`，超时后为 `elapsed_sec - target_sec`（供前端驱动超时粒子渐强节奏）
 - `phase`: `"green"`（`0.0 <= progress < 0.6`） | `"yellow"`（`0.6 <= progress < 1.0`） | `"overtime"`（`progress >= 1.0`）
 
 ### 3.4 Tauri Commands（前端可调用）
@@ -92,9 +96,12 @@ DeepSeek（后端实现）、Claude（UI 美化）、Codex（测试审计）必�
 
 | 阶段 | 模型 | Git 分支 | 允许修改的主要区域 | 禁止越界 |
 | :--- | :--- | :--- | :--- | :--- |
-| Phase 1 | **DeepSeek harness** | `feat/core-engine` | `src-tauri/`、`src/scripts/`、基础 HTML 骨架、`package.json` | 不做复杂视觉调优，保留清晰 CSS 变量接口 |
-| Phase 2 | **Claude Sonnet 5.5** | `feat/ui-polish` | `src/styles/`、`src/*.html`、图标资产（`src-tauri/icons/`） | 不改动 Rust 状态机逻辑与 IPC 契约 |
-| Phase 3 | **Codex GPT-6.2sol** | `test/adversarial-audit` | 测试文件、审计报告 `docs/AUDIT_REPORT.md`、高危 Bug 修复 | 不新增违背红线的功能 |
+| v0.1 Phase 1 | **DeepSeek harness** | `feat/core-engine` | `src-tauri/`、`src/scripts/`、基础 HTML 骨架、`package.json` | 不做复杂视觉调优，保留清晰 CSS 变量接口 |
+| v0.1 Phase 2 | **Claude Sonnet 5.5** | `feat/ui-polish` | `src/styles/`、`src/*.html`、图标资产（`src-tauri/icons/`） | 不改动 Rust 状态机逻辑与 IPC 契约 |
+| v0.1 Phase 3 | **Codex GPT-6.2sol** | `test/adversarial-audit` | 测试文件、审计报告 `docs/AUDIT_REPORT.md`、高危 Bug 修复 | 不新增违背红线的功能 |
+| v0.2 Phase 1 | **DeepSeek harness** | `feat/v0.2-overtime-canvas` | `src-tauri/`、IPC 桥接、设置页绑定与文案清理、`<canvas>` 骨架 | 不在 Rust 写渲染逻辑，保持零焦点窃取与全穿透 |
+| v0.2 Phase 2 | **Claude Sonnet 5.5** | `feat/v0.2-particle-effects` | `src/scripts/effects.ts`、`src/styles/`、`src/*.html` | 不改动 Rust 与 IPC 契约，零外部资源/网络调用 |
+| v0.2 Phase 3 | **Codex GPT-6.2sol** | `test/v0.2-audit` | 回归测试、`docs/AUDIT_REPORT.md`、高/中危边界修复 | 不新增违背红线的功能 |
 
 ### Git 提交规范
 - 遵循 Conventional Commits：`feat:` / `fix:` / `style:` / `test:` / `docs:` / `chore:`

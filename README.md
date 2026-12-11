@@ -24,8 +24,11 @@ npm run tauri build    # 生成 .app / .dmg（Windows 上为 .msi / .exe）
 ## 规划与协作文档
 - [AGENTS.md](./AGENTS.md) — 多模型协作契约、产品红线与 IPC 数据协议
 - [docs/PLAN.md](./docs/PLAN.md) — 完整产品架构、跨平台要点与里程碑规划
-- [docs/PHASE1_HANDOFF.md](./docs/PHASE1_HANDOFF.md) — Phase 1 核心实现与交接说明
-- 阶段任务书：
-  - [Phase 1 — DeepSeek harness（核心实现）](./docs/prompts/01-deepseek-core.md)
-  - [Phase 2 — Claude Sonnet 5.5（UI 美化）](./docs/prompts/02-claude-ui.md)
-  - [Phase 3 — Codex GPT-6.2sol（攻击检验）](./docs/prompts/03-codex-audit.md)
+- 阶段交接与审计记录：
+  - [docs/PHASE1_HANDOFF.md](./docs/PHASE1_HANDOFF.md) — v0.1 Phase 1 核心实现交接说明
+  - [docs/PHASE2_UI_NOTES.md](./docs/PHASE2_UI_NOTES.md) — v0.1 Phase 2 视觉美化说明
+  - [docs/AUDIT_REPORT.md](./docs/AUDIT_REPORT.md) — 对抗性审计报告
+- v0.2 任务书：
+  - [v0.2 Phase 1 — DeepSeek harness（动态画布与配置升级）](./docs/prompts/v0.2-01-deepseek-canvas.md)
+  - [v0.2 Phase 2 — Claude Sonnet 5.5（微粒子特效与设置页打磨）](./docs/prompts/v0.2-02-claude-particles.md)
+  - [v0.2 Phase 3 — Codex GPT-6.2sol（扩展画布与性能审计）](./docs/prompts/v0.2-03-codex-audit.md)
