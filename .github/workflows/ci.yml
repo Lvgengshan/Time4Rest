@@ -50,6 +50,9 @@ jobs:
       - name: Build frontend
         run: pnpm run build
 
+      - name: Test Canvas frame lifecycle
+        run: node --test tests/effects.test.mjs
+
       - name: Verify zero network calls in built frontend
         shell: bash
         run: |

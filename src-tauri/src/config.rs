@@ -6,7 +6,7 @@
 //! panicking or producing an unbounded timer.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::RawValue;
 
 pub const DEFAULT_CYCLE_MINUTES: u32 = 45;
 pub const MIN_CYCLE_MINUTES: u32 = 5;
@@ -56,14 +56,16 @@ impl<'de> Deserialize<'de> for OvertimeEffect {
     where
         D: serde::Deserializer<'de>,
     {
-        Ok(match Value::deserialize(deserializer)? {
-            Value::String(value) => match value.as_str() {
-                "snow" => OvertimeEffect::Snow,
-                "rain" => OvertimeEffect::Rain,
+        // Consume the JSON value without interpreting numbers or nested
+        // fields. An unsupported value such as 1e400 must only affect this field.
+        let value = Box::<RawValue>::deserialize(deserializer)?;
+        Ok(
+            match serde_json::from_str::<String>(value.get()).as_deref() {
+                Ok("snow") => OvertimeEffect::Snow,
+                Ok("rain") => OvertimeEffect::Rain,
                 _ => OvertimeEffect::Glow,
             },
-            _ => OvertimeEffect::Glow,
-        })
+        )
     }
 }
 

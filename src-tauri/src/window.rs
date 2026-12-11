@@ -1,13 +1,17 @@
 //! Native window geometry and pass-through behavior for the rhythm bar.
 //!
 //! The bar is a borderless, transparent, non-focusable, click-through window
-//! pinned to the primary display's work area. All sizes are calculated in
-//! physical pixels from the monitor scale factor so 125%/150%/200% Windows
-//! displays and Retina Macs land on the exact same logical 2–12 px thickness.
-
-use std::sync::Mutex;
+//! pinned to the primary display's work area. AppKit uses screen points and
+//! Windows uses physical pixels converted with the primary monitor's DPI.
 
 use tauri::{AppHandle, Manager, Url, WebviewWindowBuilder};
+
+#[cfg(target_os = "macos")]
+use objc2::MainThreadMarker;
+#[cfg(target_os = "macos")]
+use objc2_app_kit::{NSScreen, NSWindow};
+#[cfg(target_os = "macos")]
+use objc2_foundation::NSRect;
 
 use crate::{
     config::{AppConfig, Edge},
@@ -31,6 +35,7 @@ fn allows_navigation(label: &str, url: &Url, development: bool) -> bool {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarRect {
     pub x: i32,
@@ -39,53 +44,20 @@ pub struct BarRect {
     pub height: u32,
 }
 
-#[derive(Default)]
-pub struct WindowState {
-    last: Mutex<Option<BarRect>>,
-}
-
-impl WindowState {
-    fn get(&self) -> Option<BarRect> {
-        *self
-            .last
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn set(&self, rect: BarRect) {
-        *self
-            .last
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(rect);
-    }
-}
-
 /// Logical height of the transparent overtime particle canvas.
 pub const OVERTIME_CANVAS_HEIGHT_PX: u32 = 220;
 
-/// Collapsed bar geometry (kept as the v0.1-compatible entry point).
-pub fn bar_rect(
-    work_x: i32,
-    work_y: i32,
-    work_width: u32,
-    work_height: u32,
-    scale_factor: f64,
-    thickness_px: u32,
-    edge: Edge,
-) -> BarRect {
-    bar_rect_for_height(
-        work_x,
-        work_y,
-        work_width,
-        work_height,
-        scale_factor,
-        thickness_px,
-        edge,
-    )
+fn bar_height(config: &AppConfig, snapshot: &TimerSnapshot) -> u32 {
+    if snapshot.is_overtime && !snapshot.is_paused && snapshot.is_visible {
+        OVERTIME_CANVAS_HEIGHT_PX
+    } else {
+        config.thickness_px
+    }
 }
 
 /// Geometry for a logical height, with the physical DPI conversion and a
 /// clamp that keeps even absurd/corrupt values inside the work area.
+#[cfg(any(not(target_os = "macos"), test))]
 pub fn bar_rect_for_height(
     work_x: i32,
     work_y: i32,
@@ -100,8 +72,9 @@ pub fn bar_rect_for_height(
     } else {
         1.0
     };
-    let height = ((f64::from(height_px) * scale).round() as i64)
-        .clamp(1, i64::from(work_height.max(1))) as u32;
+    let height = ((f64::from(height_px) * scale).round() as u32)
+        .max(1)
+        .min(work_height);
     let y = match edge {
         Edge::Top => work_y,
         Edge::Bottom => (i64::from(work_y) + i64::from(work_height.saturating_sub(height)))
@@ -118,6 +91,7 @@ pub fn bar_rect_for_height(
 /// Geometry for the current timer state. The canvas expands only while the
 /// timer is overtime, visible and running; every other state leaves the window
 /// at the configured bar thickness.
+#[cfg(any(not(target_os = "macos"), test))]
 pub fn bar_rect_for_snapshot(
     work_x: i32,
     work_y: i32,
@@ -127,32 +101,18 @@ pub fn bar_rect_for_snapshot(
     config: &AppConfig,
     snapshot: &TimerSnapshot,
 ) -> BarRect {
-    if snapshot.is_overtime && !snapshot.is_paused && snapshot.is_visible {
-        bar_rect_for_height(
-            work_x,
-            work_y,
-            work_width,
-            work_height,
-            scale_factor,
-            OVERTIME_CANVAS_HEIGHT_PX,
-            config.edge,
-        )
-    } else {
-        bar_rect(
-            work_x,
-            work_y,
-            work_width,
-            work_height,
-            scale_factor,
-            config.thickness_px,
-            config.edge,
-        )
-    }
+    bar_rect_for_height(
+        work_x,
+        work_y,
+        work_width,
+        work_height,
+        scale_factor,
+        bar_height(config, snapshot),
+        config.edge,
+    )
 }
 
 pub fn setup(app: &AppHandle, config: &AppConfig, snapshot: &TimerSnapshot) -> tauri::Result<()> {
-    let _ = app.manage(WindowState::default());
-
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
 
@@ -163,39 +123,61 @@ pub fn setup(app: &AppHandle, config: &AppConfig, snapshot: &TimerSnapshot) -> t
             .build()?;
     }
 
-    if let Some(rect) = primary_bar_rect(app, config, snapshot) {
-        apply_rect(app, rect)?;
-        if let Some(state) = app.try_state::<WindowState>() {
-            state.set(rect);
+    reposition_if_needed(app, config, snapshot)
+}
+
+/// Compare the live frame with the current work area. Screen reconfiguration
+/// can move the window even when the requested geometry stays the same.
+pub fn reposition_if_needed(
+    app: &AppHandle,
+    config: &AppConfig,
+    snapshot: &TimerSnapshot,
+) -> tauri::Result<()> {
+    let bar = bar_window(app)?;
+    #[cfg(target_os = "macos")]
+    {
+        let mtm = MainThreadMarker::new()
+            .ok_or_else(|| std::io::Error::other("Screen geometry requires the main thread"))?;
+        if let Some(screen) = NSScreen::screens(mtm).firstObject() {
+            let area = screen.visibleFrame();
+            if area.size.width > 0.0 && area.size.height > 0.0 {
+                let frame = macos_bar_frame(area, bar_height(config, snapshot), config.edge);
+                let window = macos_window(&bar)?;
+                if !window.ignoresMouseEvents() {
+                    window.setIgnoresMouseEvents(true);
+                }
+                if window.frame() != frame {
+                    window.setFrame_display_animate(frame, true, false);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(monitor) = app.primary_monitor()? {
+        let area = monitor.work_area();
+        if area.size.width > 0 && area.size.height > 0 {
+            let rect = bar_rect_for_snapshot(
+                area.position.x,
+                area.position.y,
+                area.size.width,
+                area.size.height,
+                monitor.scale_factor(),
+                config,
+                snapshot,
+            );
+            apply_rect(&bar, rect)?;
         }
     }
     Ok(())
 }
 
-/// Called once per tick. It only touches native windows when the cached
-/// geometry (including monitor size, position and scale) actually changed,
-/// which covers resolution and display changes without a dedicated event.
-pub fn reposition_if_needed(app: &AppHandle, config: &AppConfig, snapshot: &TimerSnapshot) {
-    let Some(rect) = primary_bar_rect(app, config, snapshot) else {
-        return;
-    };
-    if let Some(state) = app.try_state::<WindowState>() {
-        if state.get() == Some(rect) {
-            return;
-        }
-    }
-    if apply_rect(app, rect).is_ok() {
-        if let Some(state) = app.try_state::<WindowState>() {
-            state.set(rect);
-        }
-    }
+pub fn set_bar_visible(app: &AppHandle, visible: bool) -> tauri::Result<()> {
+    set_native_bar_visible(&bar_window(app)?, visible)
 }
 
-pub fn set_bar_visible(app: &AppHandle, visible: bool) -> tauri::Result<()> {
-    let bar = app
-        .get_webview_window("bar")
-        .ok_or_else(|| std::io::Error::other("Rhythm bar window is unavailable"))?;
-    set_native_bar_visible(&bar, visible)
+fn bar_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    app.get_webview_window("bar")
+        .ok_or_else(|| std::io::Error::other("Rhythm bar window is unavailable").into())
 }
 
 #[cfg(not(windows))]
@@ -232,79 +214,92 @@ pub fn hide_settings(app: &AppHandle) {
     }
 }
 
-fn primary_bar_rect(
-    app: &AppHandle,
-    config: &AppConfig,
-    snapshot: &TimerSnapshot,
-) -> Option<BarRect> {
-    let monitor = app.primary_monitor().ok().flatten()?;
-    let area = monitor.work_area();
-    Some(bar_rect_for_snapshot(
-        area.position.x,
-        area.position.y,
-        area.size.width,
-        area.size.height,
-        monitor.scale_factor(),
-        config,
-        snapshot,
-    ))
+#[cfg(target_os = "macos")]
+fn macos_bar_frame(mut area: NSRect, height: u32, edge: Edge) -> NSRect {
+    let height = f64::from(height).min(area.size.height);
+    if edge == Edge::Top {
+        area.origin.y += area.size.height - height;
+    }
+    area.size.height = height;
+    area
 }
 
-fn apply_rect(app: &AppHandle, rect: BarRect) -> tauri::Result<()> {
-    let Some(bar) = app.get_webview_window("bar") else {
-        return Ok(());
+#[cfg(windows)]
+fn apply_rect(bar: &tauri::WebviewWindow, rect: BarRect) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
     };
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
-        };
 
-        let hwnd = bar_hwnd(&bar)?;
-        ensure_windows_style(hwnd)?;
-        let width = i32::try_from(rect.width)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-        let height = i32::try_from(rect.height)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-        // SAFETY: The HWND belongs to a live webview on the event loop.
-        if unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                rect.x,
-                rect.y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            )
-        } == 0
-        {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
+    let hwnd = bar_hwnd(bar)?;
+    let (width, height) = i32::try_from(rect.width)
+        .and_then(|width| i32::try_from(rect.height).map(|height| (width, height)))
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let style_changed = ensure_windows_style(hwnd)?;
+    let mut current = windows_sys::Win32::Foundation::RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: The HWND is live and current points to writable stack storage.
+    if !style_changed
+        && unsafe { GetWindowRect(hwnd, &mut current) } != 0
+        && current.left == rect.x
+        && current.top == rect.y
+        && i64::from(current.right) - i64::from(current.left) == i64::from(width)
+        && i64::from(current.bottom) - i64::from(current.top) == i64::from(height)
     {
-        bar.set_size(tauri::PhysicalSize::new(rect.width, rect.height))?;
-        bar.set_position(tauri::PhysicalPosition::new(rect.x, rect.y))?;
-        #[cfg(target_os = "macos")]
-        {
-            // Geometry changes must not re-enable hit testing or focusability.
-            bar.set_ignore_cursor_events(true)?;
-            bar.set_focusable(false)?;
-        }
-        Ok(())
+        return Ok(());
     }
+    let flags = if style_changed {
+        SWP_FRAMECHANGED
+    } else {
+        SWP_NOZORDER
+    };
+    // SAFETY: The HWND belongs to a live webview on the event loop.
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            rect.x,
+            rect.y,
+            width,
+            height,
+            SWP_NOACTIVATE | flags,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn apply_rect(bar: &tauri::WebviewWindow, rect: BarRect) -> tauri::Result<()> {
+    let size = tauri::PhysicalSize::new(rect.width, rect.height);
+    let position = tauri::PhysicalPosition::new(rect.x, rect.y);
+    if bar.outer_size()? != size {
+        bar.set_size(size)?;
+    }
+    if bar.outer_position()? != position {
+        bar.set_position(position)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_window(bar: &tauri::WebviewWindow) -> tauri::Result<&NSWindow> {
+    // SAFETY: These calls run on the event loop. The webview owns the
+    // NSWindow and the borrow is scoped to the lifetime of its handle.
+    unsafe { bar.ns_window()?.cast::<NSWindow>().as_ref() }
+        .ok_or_else(|| std::io::Error::other("Missing rhythm bar NSWindow").into())
 }
 
 #[cfg(target_os = "macos")]
 fn show_macos_bar(bar: &tauri::WebviewWindow) -> tauri::Result<()> {
-    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior as Behavior};
+    use objc2_app_kit::NSWindowCollectionBehavior as Behavior;
 
-    // SAFETY: The webview owns its NSWindow, and this function runs on the
-    // event loop. Borrow it only while the webview handle is live.
-    let window = unsafe { bar.ns_window()?.cast::<NSWindow>().as_ref() }
-        .ok_or_else(|| std::io::Error::other("Missing rhythm bar NSWindow"))?;
+    let window = macos_window(bar)?;
     let mut behavior = window.collectionBehavior();
     behavior.remove(
         Behavior::MoveToActiveSpace
@@ -336,24 +331,27 @@ fn bar_hwnd(window: &tauri::WebviewWindow) -> tauri::Result<windows_sys::Win32::
 }
 
 #[cfg(target_os = "windows")]
-fn ensure_windows_style(hwnd: windows_sys::Win32::Foundation::HWND) -> tauri::Result<()> {
+fn ensure_windows_style(hwnd: windows_sys::Win32::Foundation::HWND) -> tauri::Result<bool> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     let required =
-        (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE)
-            as isize;
+        (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE) as isize;
     // SAFETY: The HWND belongs to a live webview on the event loop.
     unsafe {
         let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if current & required == required {
+            // A missing topmost bit is restored by SetWindowPos.
+            return Ok(current & WS_EX_TOPMOST as isize == 0);
+        }
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, current | required);
         if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & required != required {
             return Err(std::io::Error::last_os_error().into());
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Tao may show a previously hidden window with SW_SHOW, which activates it.
@@ -435,19 +433,19 @@ mod tests {
     #[test]
     fn mixed_dpi_work_areas_stay_inside_the_selected_monitor() {
         for (scale, height) in [(1.0, 6), (1.25, 8), (1.5, 9), (2.0, 12)] {
-            let bottom = bar_rect(-1920, -100, 1920, 1040, scale, 6, Edge::Bottom);
+            let bottom = bar_rect_for_height(-1920, -100, 1920, 1040, scale, 6, Edge::Bottom);
             assert_eq!(bottom.x, -1920);
             assert_eq!(bottom.width, 1920);
             assert_eq!(bottom.height, height);
             assert_eq!(bottom.y + height as i32, 940);
         }
-        let huge = bar_rect(0, 2, 100, u32::MAX, 1.0, 4, Edge::Bottom);
+        let huge = bar_rect_for_height(0, 2, 100, u32::MAX, 1.0, 4, Edge::Bottom);
         assert_eq!(huge.y, i32::MAX);
     }
 
     #[test]
     fn top_edge_uses_the_work_area_top() {
-        let rect = bar_rect(0, 25, 1920, 1055, 1.0, 4, Edge::Top);
+        let rect = bar_rect_for_height(0, 25, 1920, 1055, 1.0, 4, Edge::Top);
         assert_eq!(
             rect,
             BarRect {
@@ -461,43 +459,43 @@ mod tests {
 
     #[test]
     fn bottom_edge_sits_inside_the_work_area() {
-        let rect = bar_rect(0, 25, 1920, 1055, 1.0, 4, Edge::Bottom);
+        let rect = bar_rect_for_height(0, 25, 1920, 1055, 1.0, 4, Edge::Bottom);
         assert_eq!(rect.y, 25 + 1055 - 4);
         assert_eq!(rect.height, 4);
     }
 
     #[test]
     fn scale_factor_is_applied_to_the_thickness() {
-        let rect = bar_rect(0, 0, 2880, 1800, 2.0, 4, Edge::Bottom);
+        let rect = bar_rect_for_height(0, 0, 2880, 1800, 2.0, 4, Edge::Bottom);
         assert_eq!(rect.height, 8);
         assert_eq!(rect.y, 1792);
     }
 
     #[test]
     fn secondary_monitor_offsets_are_respected() {
-        let top = bar_rect(-1920, 200, 1920, 1080, 1.0, 12, Edge::Top);
+        let top = bar_rect_for_height(-1920, 200, 1920, 1080, 1.0, 12, Edge::Top);
         assert_eq!(top.y, 200);
-        let bottom = bar_rect(-1920, 200, 1920, 1080, 1.0, 12, Edge::Bottom);
+        let bottom = bar_rect_for_height(-1920, 200, 1920, 1080, 1.0, 12, Edge::Bottom);
         assert_eq!(bottom.y, 200 + 1080 - 12);
     }
 
     #[test]
     fn absurd_thickness_is_clamped_to_the_work_area() {
-        let rect = bar_rect(0, 0, 800, 10, 1.0, 12, Edge::Bottom);
+        let rect = bar_rect_for_height(0, 0, 800, 10, 1.0, 12, Edge::Bottom);
         assert_eq!(rect.height, 10);
         assert_eq!(rect.y, 0);
     }
 
     #[test]
     fn zero_height_work_area_stays_inside_the_origin() {
-        let rect = bar_rect(10, 20, 100, 0, 1.0, 4, Edge::Bottom);
+        let rect = bar_rect_for_height(10, 20, 100, 0, 1.0, 4, Edge::Bottom);
         assert_eq!(rect.y, 20);
-        assert_eq!(rect.height, 1);
+        assert_eq!(rect.height, 0);
     }
 
     #[test]
     fn invalid_scale_falls_back_to_one() {
-        let rect = bar_rect(0, 0, 100, 100, f64::NAN, 4, Edge::Top);
+        let rect = bar_rect_for_height(0, 0, 100, 100, f64::NAN, 4, Edge::Top);
         assert_eq!(rect.height, 4);
     }
 
@@ -574,5 +572,83 @@ mod tests {
                 "overtime={overtime} paused={paused} visible={visible}"
             );
         }
+    }
+
+    #[test]
+    fn transitions_keep_both_edges_inside_small_offset_work_areas() {
+        for (scale, collapsed) in [(1.0, 4), (1.25, 5), (1.5, 6), (2.0, 8)] {
+            for edge in [Edge::Top, Edge::Bottom] {
+                let config = AppConfig {
+                    edge,
+                    ..AppConfig::default()
+                };
+                let expanded = bar_rect_for_snapshot(
+                    -1920,
+                    -300,
+                    1600,
+                    160,
+                    scale,
+                    &config,
+                    &timer_snapshot(true, false, true),
+                );
+                assert_eq!(
+                    expanded,
+                    BarRect {
+                        x: -1920,
+                        y: -300,
+                        width: 1600,
+                        height: 160
+                    }
+                );
+                let paused = bar_rect_for_snapshot(
+                    -1920,
+                    -300,
+                    1600,
+                    160,
+                    scale,
+                    &config,
+                    &timer_snapshot(true, true, true),
+                );
+                assert_eq!(paused.height, collapsed);
+                assert_eq!(
+                    paused.y,
+                    if edge == Edge::Top {
+                        -300
+                    } else {
+                        -140 - collapsed as i32
+                    }
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn appkit_frames_keep_the_same_edge_in_screen_points() {
+        use objc2_foundation::{NSPoint, NSSize};
+
+        // AppKit's screen origin is at the lower left and may be fractional.
+        let area = NSRect::new(NSPoint::new(-1000.5, -50.5), NSSize::new(960.0, 400.0));
+        for height in [4, OVERTIME_CANVAS_HEIGHT_PX] {
+            let top = macos_bar_frame(area, height, Edge::Top);
+            let bottom = macos_bar_frame(area, height, Edge::Bottom);
+            assert_eq!(top.origin.x, area.origin.x);
+            assert_eq!(
+                top.origin.y + top.size.height,
+                area.origin.y + area.size.height
+            );
+            assert_eq!(bottom.origin, area.origin);
+            assert_eq!(top.size, bottom.size);
+            assert_eq!(top.size.height, f64::from(height));
+        }
+        let small = NSRect::new(area.origin, NSSize::new(960.0, 100.0));
+        assert_eq!(
+            macos_bar_frame(small, OVERTIME_CANVAS_HEIGHT_PX, Edge::Top),
+            small
+        );
+        assert_eq!(
+            macos_bar_frame(small, OVERTIME_CANVAS_HEIGHT_PX, Edge::Bottom),
+            small
+        );
     }
 }

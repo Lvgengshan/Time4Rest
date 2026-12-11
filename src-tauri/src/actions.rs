@@ -31,7 +31,7 @@ pub fn tick_once(app: &AppHandle) {
 
     // Resize before broadcasting so the overtime canvas is already at its
     // final height when the renderer receives the first overtime snapshot.
-    window::reposition_if_needed(app, &config, &snapshot);
+    let _ = window::reposition_if_needed(app, &config, &snapshot);
     emit_tick(app, &snapshot);
     tray::sync(app);
 }
@@ -78,11 +78,10 @@ pub fn toggle_visibility(app: &AppHandle) -> TimerSnapshot {
         (target_visible, core.config.clone(), predicted)
     };
 
-    // Resize before showing: an overtime canvas must open at its final height,
-    // and a hidden bar must not retain a stale expanded geometry.
-    window::reposition_if_needed(app, &config, &predicted);
-
-    let changed = window::set_bar_visible(app, target_visible).is_ok();
+    // Resize before showing and after hiding so the outgoing frame never
+    // appears visibly collapsed with a stale canvas.
+    let ready = !target_visible || window::reposition_if_needed(app, &config, &predicted).is_ok();
+    let changed = ready && window::set_bar_visible(app, target_visible).is_ok();
     let snapshot = {
         let mut core = state.lock();
         if changed {
@@ -91,43 +90,27 @@ pub fn toggle_visibility(app: &AppHandle) -> TimerSnapshot {
         core.engine.snapshot_at(Instant::now())
     };
 
-    if !changed {
-        window::reposition_if_needed(app, &config, &snapshot);
-    }
     after_change(app, &snapshot);
     snapshot
 }
 
 /// "投屏免打扰": pause the current round and hide the bar in one atomic step.
 pub fn pause_and_hide(app: &AppHandle) -> TimerSnapshot {
-    let state = app.state::<AppState>();
-    let (predicted, config) = {
+    let hidden = window::set_bar_visible(app, false).is_ok();
+    let snapshot = {
+        let state = app.state::<AppState>();
         let mut core = state.lock();
         let now = Instant::now();
         advance(&mut core, now);
         if !core.engine.is_paused() {
             core.engine.toggle_pause(now);
         }
-        let mut predicted = core.engine.snapshot_at(now);
-        predicted.is_visible = false;
-        (predicted, core.config.clone())
-    };
-
-    // Collapse the canvas before hiding so the next reveal starts from the
-    // thin-bar geometry, without an expanded transparent hit area lingering.
-    window::reposition_if_needed(app, &config, &predicted);
-    let hidden = window::set_bar_visible(app, false).is_ok();
-    let snapshot = {
-        let mut core = state.lock();
         if hidden {
             core.engine.set_visible(false);
         }
-        core.engine.snapshot_at(Instant::now())
+        core.engine.snapshot_at(now)
     };
 
-    if !hidden {
-        window::reposition_if_needed(app, &config, &snapshot);
-    }
     after_change(app, &snapshot);
     snapshot
 }
@@ -153,7 +136,7 @@ pub fn emit_config(app: &AppHandle, config: &crate::config::AppConfig) {
 
 fn after_change(app: &AppHandle, snapshot: &TimerSnapshot) {
     let config = app.state::<AppState>().lock().config.clone();
-    window::reposition_if_needed(app, &config, snapshot);
+    let _ = window::reposition_if_needed(app, &config, snapshot);
     emit_tick(app, snapshot);
     tray::sync(app);
 }
