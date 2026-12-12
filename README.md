@@ -1,34 +1,65 @@
 # Time4Rest
 
-一款零弹窗、零打断、纯本地运行的 macOS & Windows 桌面静默节律条，用屏幕边缘的极细渐进色带，温和提醒久坐活动、喝水与护眼。
+一款**零弹窗、零打断、零提示音、纯本地运行**的 macOS & Windows 桌面静默节律条。
 
-## 核心原则
-- **零强打断弹窗** · **零锁屏** · **零提示音** · **无账号无联网**
-- 贴合屏幕顶部/底部边缘，常驻置顶且鼠标完全穿透，不打断心流、不干扰投屏与会议。
+它贴合屏幕顶部或底部边缘常驻显示，用一条极细的渐进色带和柔和的超时微粒子，让你在不被打断心流的前提下，通过余光自然感知久坐时长，记得起身活动、喝水与远眺护眼。
 
-## 本地开发
+## 适用场景
 
-前置条件：Node.js 20+、Rust 1.77.2+、macOS 需 Xcode Command Line Tools。
+- **深度工作与编码**：靠余光感知时间流逝，没有突然弹出的窗口打断思路，在当前工作自然收尾时起身休息。
+- **碎片等待间隙**：等待 AI 回复、编译或渲染时，顺手瞄一眼色带，趁机远眺、喝水并一键重置，替代切窗口刷手机。
+- **会议、投屏与阅读**：无声音、无居中遮挡，支持一键开启“投屏免打扰”静默暂停并隐藏。
+
+## 核心特点
+
+- **屏幕边缘节律条**：贴合屏幕顶部或底部，常驻置顶、不抢焦点、**鼠标点击与滚轮完全穿透**，绝不遮挡或干扰任何应用操作。随计时推进，色带从浅绿平滑渐变至暖黄，超时后转为柔和珊瑚红并缓慢呼吸。
+- **超时边缘微粒子**：避免专注时忽略细条，超时后在屏幕边缘柔和浮现半透明微粒子并随超时渐强，内置 **光点**、**微雪**、**细雨** 三种氛围特效（贴合底部时自动改为反重力向上轻浮）；重置、暂停或隐藏后立刻收回，平时零额外占用。
+- **一键重置与今日计数**：通过系统托盘或全局快捷键一键重置计时并记录今日休息次数；跨午夜自动清零，电脑合盖休眠唤醒后自动开启新一轮，不误报超时。
+- **灵活自定义**：在偏好设置中可自由调整单轮时长（默认 45 分钟，5–180 分钟可调）、贴边位置、色带粗细、透明度、超时特效、全局快捷键与开机自启。
+
+## 下载与安装
+
+前往 [**Releases 页面**](https://github.com/Lvgengshan/Time4Rest/releases/latest) 下载最新版本安装包：
+
+### macOS（Apple Silicon & Intel 通用版）
+1. 下载 `.dmg` 安装包，打开并将 **Time4Rest** 拖入 `Applications`（应用程序）文件夹。
+2. 首次打开若 macOS 提示“无法验证开发者”，可前往 **系统设置 → 隐私与安全性**，在底部找到 Time4Rest 后点击 **仍要打开**（若提示“已损坏”，在终端执行 `xattr -cr /Applications/Time4Rest.app` 即可）。
+
+### Windows 10 / 11（64 位）
+1. 下载 `.msi` 或 `.exe` 安装包并运行安装。
+2. 安装包已内嵌离线 WebView2 组件，全程无需联网。
+
+## 快速上手
+
+启动后，Time4Rest 不会占用 Dock 栏或任务栏，而是安静地驻留在 **macOS 顶部菜单栏** / **Windows 右下角系统托盘** 中。点击托盘图标即可查看当前进度与今日休息次数、暂停、隐藏（投屏免打扰）或打开**偏好设置**。
+
+| 功能 | macOS 默认快捷键 | Windows 默认快捷键 |
+| :--- | :--- | :--- |
+| 立即休息并重置计时 | `⌘ + Shift + R` | `Ctrl + Shift + R` |
+| 快速隐藏 / 显示色带 | `⌘ + Shift + H` | `Ctrl + Shift + H` |
+
+> 所有快捷键均可在托盘菜单 → **偏好设置** 中自定义。
+
+## 边界原则与隐私
+
+- **绝不打扰**：不做强打断弹窗、不做锁屏、不做提示音。
+- **纯本地运行**：无账号、零联网、零遥测，所有数据仅保存在本机：
+  - macOS：`~/Library/Application Support/com.time4rest.app/`
+  - Windows：`%APPDATA%\com.time4rest.app\`
+
+<details>
+<summary>开发者：从源码构建</summary>
+
+前置环境：Node.js 20+、Rust 1.77.2+（macOS 需 Xcode Command Line Tools）。
 
 ```bash
-npm install            # 或 pnpm install
-npm run tauri dev      # 启动桌面应用（Vite + Tauri）
-npm test               # cargo test（核心状态机与持久化单测）
-npm run check          # cargo check
-npm run build          # TypeScript 类型检查 + Vite 生产构建
-npm run tauri build    # 生成 .app / .dmg（Windows 上为 .msi / .exe）
+pnpm install
+npm run tauri dev
+npm test
+node --test tests/effects.test.mjs
+npm run tauri build
 ```
 
-应用数据目录：macOS `~/Library/Application Support/com.time4rest.app/`，Windows `%APPDATA%\com.time4rest.app\`；仅包含 `config.json` 与 `stats.json`。
+架构与设计文档见 `docs/PLAN.md`、`AGENTS.md` 与 `docs/AUDIT_REPORT.md`。
 
-## 规划与协作文档
-- [AGENTS.md](./AGENTS.md) — 多模型协作契约、产品红线与 IPC 数据协议
-- [docs/PLAN.md](./docs/PLAN.md) — 完整产品架构、跨平台要点与里程碑规划
-- 阶段交接与审计记录：
-  - [docs/PHASE1_HANDOFF.md](./docs/PHASE1_HANDOFF.md) — v0.1 Phase 1 核心实现交接说明
-  - [docs/PHASE2_UI_NOTES.md](./docs/PHASE2_UI_NOTES.md) — v0.1 Phase 2 视觉美化说明
-  - [docs/AUDIT_REPORT.md](./docs/AUDIT_REPORT.md) — 对抗性审计报告
-- v0.2 任务书：
-  - [v0.2 Phase 1 — DeepSeek harness（动态画布与配置升级）](./docs/prompts/v0.2-01-deepseek-canvas.md)
-  - [v0.2 Phase 2 — Claude Sonnet 5.5（微粒子特效与设置页打磨）](./docs/prompts/v0.2-02-claude-particles.md)
-  - [v0.2 Phase 3 — Codex GPT-6.2sol（扩展画布与性能审计）](./docs/prompts/v0.2-03-codex-audit.md)
+</details>
