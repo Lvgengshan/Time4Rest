@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     clock,
-    hotkey::ShortcutAction,
+    hotkey::{self, ShortcutAction, ShortcutStatus},
     state::{AppState, CoreState},
     timer::TimerSnapshot,
     tray, window,
@@ -113,6 +113,27 @@ pub fn pause_and_hide(app: &AppHandle) -> TimerSnapshot {
 
     after_change(app, &snapshot);
     snapshot
+}
+
+/// Suspend both global shortcuts for the duration of key recording.
+pub fn begin_global_shortcut_recording(app: &AppHandle) -> ShortcutStatus {
+    let status = hotkey::suspend(app);
+    app.state::<AppState>()
+        .lock()
+        .begin_shortcut_recording(status.clone());
+    status
+}
+
+/// Force every global shortcut back to the current config. Used when recording
+/// ends, when the settings panel closes/hides, and on every config update so a
+/// failed or interrupted recording can never leave shortcuts unregistered.
+pub fn restore_global_shortcuts(app: &AppHandle) -> ShortcutStatus {
+    let config = app.state::<AppState>().lock().config.clone();
+    let status = hotkey::install(app, &config);
+    app.state::<AppState>()
+        .lock()
+        .finish_shortcut_recording(status.clone());
+    status
 }
 
 pub fn handle_shortcut(app: &AppHandle, action: ShortcutAction) {

@@ -7,6 +7,16 @@ import {
   type OvertimeEffect,
   type TimerSnapshot,
 } from "./ipc";
+import {
+  DEFAULT_RESET_SHORTCUT,
+  DEFAULT_TOGGLE_HIDE_SHORTCUT,
+  acceleratorFromKeyboardEvent,
+  formatAccelerator,
+  isModifierCode,
+  isSafeAccelerator,
+} from "./shortcut";
+
+type ShortcutKey = "reset_shortcut" | "toggle_hide_shortcut";
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -25,6 +35,8 @@ const opacityValue = byId<HTMLOutputElement>("opacity-value");
 const resetShortcutInput = byId<HTMLInputElement>("reset-shortcut");
 const toggleShortcutInput = byId<HTMLInputElement>("toggle-shortcut");
 const shortcutHint = byId<HTMLParagraphElement>("shortcut-hint");
+const shortcutRecordHint = byId<HTMLParagraphElement>("shortcut-record-hint");
+const defaultShortcutsButton = byId<HTMLButtonElement>("shortcut-defaults");
 const autostartCheckbox = byId<HTMLInputElement>("autostart");
 const todayCount = byId<HTMLElement>("today-count");
 const saveStatus = byId<HTMLElement>("save-status");
@@ -39,6 +51,16 @@ const effectButtons = Array.from(
 const presetButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>(".preset"),
 );
+const recordButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>(".shortcut-record"),
+);
+
+const shortcutInputs: Record<ShortcutKey, HTMLInputElement> = {
+  reset_shortcut: resetShortcutInput,
+  toggle_hide_shortcut: toggleShortcutInput,
+};
+
+const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
 
 const FALLBACK_CONFIG: AppConfig = {
   cycle_minutes: 45,
@@ -47,8 +69,8 @@ const FALLBACK_CONFIG: AppConfig = {
   opacity: 0.85,
   overtime_effect: "glow",
   launch_at_login: false,
-  reset_shortcut: "CommandOrControl+Shift+R",
-  toggle_hide_shortcut: "CommandOrControl+Shift+H",
+  reset_shortcut: DEFAULT_RESET_SHORTCUT,
+  toggle_hide_shortcut: DEFAULT_TOGGLE_HIDE_SHORTCUT,
   sleep_reset_threshold_sec: 300,
 };
 
@@ -58,10 +80,17 @@ let saveTimer: number | undefined;
 let saving = false;
 let dirty = false;
 
-const ACCELERATOR_PATTERN = /^[A-Za-z0-9+]+$/;
+let recordingKey: ShortcutKey | null = null;
+let recordingButton: HTMLButtonElement | null = null;
+let recordingPending = false;
 
 function setStatus(message: string): void {
   saveStatus.textContent = message;
+}
+
+function setRecordHint(message: string | null): void {
+  shortcutRecordHint.hidden = message === null;
+  shortcutRecordHint.textContent = message ?? "";
 }
 
 function markPreset(): void {
@@ -69,6 +98,16 @@ function markPreset(): void {
     const minutes = Number.parseInt(button.dataset.minutes ?? "", 10);
     button.classList.toggle("is-active", minutes === config.cycle_minutes);
   }
+}
+
+function renderShortcutInput(
+  input: HTMLInputElement,
+  accelerator: string,
+): void {
+  input.value = accelerator;
+  const keys = formatAccelerator(accelerator, isMac);
+  input.title = keys.join(" + ");
+  input.setAttribute("aria-label", keys.join(" "));
 }
 
 function renderConfig(): void {
@@ -91,8 +130,8 @@ function renderConfig(): void {
   }
   markPreset();
 
-  resetShortcutInput.value = config.reset_shortcut;
-  toggleShortcutInput.value = config.toggle_hide_shortcut;
+  renderShortcutInput(resetShortcutInput, config.reset_shortcut);
+  renderShortcutInput(toggleShortcutInput, config.toggle_hide_shortcut);
   autostartCheckbox.checked = config.launch_at_login;
 }
 
@@ -185,18 +224,173 @@ function setOvertimeEffect(effect: OvertimeEffect): void {
   touch(0);
 }
 
+function setRecordingUi(active: boolean): void {
+  for (const button of recordButtons) {
+    const isActive = active && button === recordingButton;
+    button.classList.toggle("is-recording", isActive);
+    button.setAttribute("aria-pressed", String(isActive));
+    button.textContent = isActive ? "录制中…" : "录制";
+    button.disabled = active && !isActive;
+  }
+  for (const input of Object.values(shortcutInputs)) {
+    input.readOnly = active;
+    input.classList.toggle("is-recording", active);
+  }
+  defaultShortcutsButton.disabled = active;
+}
+
+function detachRecordingListeners(): void {
+  document.removeEventListener("keydown", onRecordingKeyDown, true);
+  document.removeEventListener("focusout", onRecordingFocusOut, true);
+  window.removeEventListener("blur", onWindowBlur);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+}
+
+function clearRecordingState(): void {
+  detachRecordingListeners();
+  recordingKey = null;
+  recordingButton = null;
+  setRecordingUi(false);
+  setRecordHint(null);
+}
+
+async function startRecording(
+  key: ShortcutKey,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (recordingKey || recordingPending) {
+    return;
+  }
+  recordingPending = true;
+  button.focus();
+  setRecordHint(null);
+
+  try {
+    const status = await api.setShortcutRecording(true);
+    if (status.reset_error || status.toggle_error) {
+      await api.setShortcutRecording(false).catch(() => undefined);
+      setRecordHint("无法暂停全局快捷键，请稍后重试。");
+      return;
+    }
+    if (!document.hasFocus() || document.activeElement !== button) {
+      await api.setShortcutRecording(false).catch(() => undefined);
+      return;
+    }
+
+    recordingKey = key;
+    recordingButton = button;
+    setRecordingUi(true);
+    button.focus();
+    document.addEventListener("keydown", onRecordingKeyDown, true);
+    document.addEventListener("focusout", onRecordingFocusOut, true);
+    window.addEventListener("blur", onWindowBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  } catch (error) {
+    console.error("Time4Rest failed to suspend shortcuts", error);
+    setRecordHint("无法暂停全局快捷键，请稍后重试。");
+  } finally {
+    recordingPending = false;
+  }
+}
+
+async function cancelRecording(): Promise<void> {
+  if (!recordingKey) {
+    return;
+  }
+  clearRecordingState();
+  try {
+    const status = await api.setShortcutRecording(false);
+    if (status.reset_error || status.toggle_error) {
+      setRecordHint("恢复全局快捷键失败；关闭设置时会再次重试。");
+    }
+  } catch (error) {
+    console.error("Time4Rest failed to restore shortcuts", error);
+    setRecordHint("恢复全局快捷键失败；关闭设置时会再次重试。");
+  }
+}
+
+async function finishRecording(accelerator: string): Promise<void> {
+  const key = recordingKey;
+  if (!key) {
+    return;
+  }
+  clearRecordingState();
+
+  let restored = true;
+  try {
+    const status = await api.setShortcutRecording(false);
+    restored = !status.reset_error && !status.toggle_error;
+  } catch (error) {
+    restored = false;
+    console.error("Time4Rest failed to restore shortcuts", error);
+  }
+
+  config[key] = accelerator;
+  renderShortcutInput(shortcutInputs[key], accelerator);
+  if (!restored) {
+    setRecordHint("快捷键已录入；保存配置时会重试恢复全局注册。");
+  }
+  touch(0);
+}
+
+function onRecordingKeyDown(event: KeyboardEvent): void {
+  if (!recordingKey) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+
+  if (event.code === "Escape" || event.key === "Escape") {
+    void cancelRecording();
+    return;
+  }
+  if (isModifierCode(event.code)) {
+    setRecordHint("请再按一个主键…");
+    return;
+  }
+
+  const accelerator = acceleratorFromKeyboardEvent(event, isMac);
+  if (!accelerator) {
+    setRecordHint("暂不支持该按键，请使用字母、数字、F1–F12、方向键或常用标点。");
+    return;
+  }
+  if (!isSafeAccelerator(accelerator)) {
+    setRecordHint("快捷键需包含 Command/Ctrl 或 Alt；仅 Shift 不能作为全局快捷键。");
+    return;
+  }
+  void finishRecording(accelerator);
+}
+
+function onRecordingFocusOut(event: FocusEvent): void {
+  if (recordingKey && event.target === recordingButton) {
+    void cancelRecording();
+  }
+}
+
+function onWindowBlur(): void {
+  void cancelRecording();
+}
+
+function onVisibilityChange(): void {
+  if (document.hidden) {
+    void cancelRecording();
+  }
+}
+
 function bindAccelerator(
   input: HTMLInputElement,
-  key: "reset_shortcut" | "toggle_hide_shortcut",
+  key: ShortcutKey,
 ): void {
   input.addEventListener("change", () => {
     const value = input.value.trim();
-    if (!value || !value.includes("+") || !ACCELERATOR_PATTERN.test(value)) {
-      input.value = config[key];
-      setStatus("快捷键格式无效");
+    if (!value || !isSafeAccelerator(value)) {
+      renderShortcutInput(input, config[key]);
+      setRecordHint("快捷键需包含 Command/Ctrl 或 Alt；仅 Shift 不能作为全局快捷键。");
       return;
     }
     config[key] = value;
+    renderShortcutInput(input, value);
+    setRecordHint(null);
     touch(0);
   });
 }
@@ -252,6 +446,34 @@ for (const button of effectButtons) {
   });
 }
 
+for (const button of recordButtons) {
+  button.addEventListener("click", () => {
+    const key = button.dataset.shortcut;
+    if (key !== "reset_shortcut" && key !== "toggle_hide_shortcut") {
+      return;
+    }
+    if (recordingKey === key) {
+      void cancelRecording();
+    } else if (!recordingKey) {
+      void startRecording(key, button);
+    }
+  });
+}
+
+defaultShortcutsButton.addEventListener("click", () => {
+  void (async () => {
+    if (recordingKey) {
+      await cancelRecording();
+    }
+    config.reset_shortcut = DEFAULT_RESET_SHORTCUT;
+    config.toggle_hide_shortcut = DEFAULT_TOGGLE_HIDE_SHORTCUT;
+    renderShortcutInput(resetShortcutInput, DEFAULT_RESET_SHORTCUT);
+    renderShortcutInput(toggleShortcutInput, DEFAULT_TOGGLE_HIDE_SHORTCUT);
+    setRecordHint(null);
+    touch(0);
+  })();
+});
+
 bindAccelerator(resetShortcutInput, "reset_shortcut");
 bindAccelerator(toggleShortcutInput, "toggle_hide_shortcut");
 
@@ -285,6 +507,10 @@ async function load(): Promise<void> {
     await onTick(renderCount);
     await onConfigChanged((next) => {
       if (saving || saveTimer !== undefined) {
+        return;
+      }
+      if (recordingKey) {
+        void cancelRecording();
         return;
       }
       if (document.activeElement instanceof HTMLInputElement) {

@@ -26,6 +26,25 @@ pub struct ShortcutStatus {
     pub toggle_error: Option<String>,
 }
 
+/// Temporarily unregisters every global shortcut while the settings panel is
+/// recording a new combination. The returned status deliberately reports both
+/// shortcuts as unregistered and error-free on success; callers restore them by
+/// running [`install`] with the current config.
+pub fn suspend(app: &AppHandle) -> ShortcutStatus {
+    match app.global_shortcut().unregister_all() {
+        Ok(()) => ShortcutStatus::default(),
+        Err(error) => {
+            let message = error.to_string();
+            ShortcutStatus {
+                reset_registered: false,
+                toggle_registered: false,
+                reset_error: Some(message.clone()),
+                toggle_error: Some(message),
+            }
+        }
+    }
+}
+
 /// Replaces every registered shortcut with the accelerators in `config`.
 /// Always succeeds from the caller's point of view: failures are reported in
 /// the returned status instead of being propagated.
@@ -115,6 +134,14 @@ mod tests {
         }
         assert!(parse_shortcut(crate::config::DEFAULT_RESET_SHORTCUT).is_ok());
         assert!(parse_shortcut("Ctrl+Alt+R").is_ok());
+        for shortcut in [
+            "CommandOrControl+Shift+Up",
+            "CommandOrControl+Shift+Comma",
+            "Control+Alt+ArrowLeft",
+            "Alt+Space",
+        ] {
+            assert!(parse_shortcut(shortcut).is_ok(), "{shortcut}");
+        }
     }
 
     #[test]

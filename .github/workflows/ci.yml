@@ -53,6 +53,9 @@ jobs:
       - name: Test Canvas frame lifecycle
         run: node --test tests/effects.test.mjs
 
+      - name: Run shortcut recorder unit tests
+        run: pnpm run test:shortcut
+
       - name: Verify zero network calls in built frontend
         shell: bash
         run: |

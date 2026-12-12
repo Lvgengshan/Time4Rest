@@ -21,9 +21,25 @@ pub struct CoreState {
     pub shortcut_status: ShortcutStatus,
     storage: Storage,
     pending_stats: Option<DailyStats>,
+    shortcut_recording: bool,
 }
 
 impl CoreState {
+    pub fn begin_shortcut_recording(&mut self, status: ShortcutStatus) {
+        self.shortcut_recording = true;
+        self.shortcut_status = status;
+    }
+
+    pub fn finish_shortcut_recording(&mut self, status: ShortcutStatus) {
+        self.shortcut_recording = false;
+        self.shortcut_status = status;
+    }
+
+    #[cfg(test)]
+    pub fn is_shortcut_recording(&self) -> bool {
+        self.shortcut_recording
+    }
+
     pub fn update_config(&mut self, config: AppConfig) -> io::Result<()> {
         self.storage.save_config(&config)?;
         self.engine.set_cycle_minutes(config.cycle_minutes);
@@ -85,6 +101,7 @@ impl AppState {
                 storage,
                 shortcut_status,
                 pending_stats: None,
+                shortcut_recording: false,
             }),
         }
     }
@@ -206,6 +223,39 @@ mod tests {
             .is_err());
         assert_eq!(core.config, AppConfig::default());
         assert_eq!(core.engine.snapshot_at(now).target_sec, 2700);
+    }
+
+    #[test]
+    fn shortcut_recording_is_idempotent_and_close_can_force_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path());
+        let now = Instant::now();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let state = fixture(storage, now, today);
+
+        assert!(!state.lock().is_shortcut_recording());
+        state
+            .lock()
+            .begin_shortcut_recording(ShortcutStatus::default());
+        state
+            .lock()
+            .begin_shortcut_recording(ShortcutStatus::default());
+        assert!(state.lock().is_shortcut_recording());
+
+        let installed = ShortcutStatus {
+            reset_registered: true,
+            toggle_registered: true,
+            reset_error: None,
+            toggle_error: None,
+        };
+        state.lock().finish_shortcut_recording(installed.clone());
+        assert!(!state.lock().is_shortcut_recording());
+        assert_eq!(state.lock().shortcut_status, installed);
+
+        // Hiding/closing the panel may run the recovery path more than once.
+        state.lock().finish_shortcut_recording(installed.clone());
+        assert!(!state.lock().is_shortcut_recording());
+        assert_eq!(state.lock().shortcut_status, installed);
     }
 
     #[test]

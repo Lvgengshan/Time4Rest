@@ -53,8 +53,10 @@ pub fn run() {
             if window.label() == "settings" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     // Closing the settings panel hides it; the tray keeps the
-                    // process (and the rhythm bar) alive.
+                    // process (and the rhythm bar) alive. Always finish any
+                    // in-flight shortcut recording before hiding.
                     api.prevent_close();
+                    actions::restore_global_shortcuts(window.app_handle());
                     let _ = window.hide();
                 }
             }
@@ -68,6 +70,7 @@ pub fn run() {
             commands::toggle_visibility,
             commands::hide_settings_window,
             commands::get_shortcut_status,
+            commands::set_shortcut_recording,
         ]);
 
     if let Err(error) = builder.run(tauri::generate_context!()) {
