@@ -25,6 +25,10 @@ function setup(t, { reducedMotion = false, contextAvailable = true } = {}) {
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
     fillRect() { counts.painted++; },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() { counts.painted++; },
   };
   const canvas = {
     getContext: () => contextAvailable ? ctx : null,
@@ -151,4 +155,16 @@ test("reduced motion at startup and missing Canvas 2D never schedule frames", as
       assert.deepEqual(counts, { requested: 0, painted: 0, sized: 0, measured: 0 });
     });
   }
+});
+
+test("switching to snow and rain paints particles on the first frame", (t) => {
+  const { effects, counts, frame } = setup(t);
+  effects.update({ overtime: true, effect: "snow" });
+  frame(1000);
+  const afterSnow = counts.painted;
+  assert.ok(afterSnow > 2, "snow should paint halo and seeded flakes immediately");
+
+  effects.update({ effect: "rain" });
+  frame(2000);
+  assert.ok(counts.painted > afterSnow + 2, "rain should paint halo and seeded streaks immediately");
 });

@@ -24,7 +24,7 @@ interface Particle {
   phase: number;
   sway: number;
   alpha: number;
-  hue: number; // 0..1 palette mix (glow)
+  hue: number; // 0..1 palette mix
 }
 
 const FRAME_MS = 1000 / 30;
@@ -35,17 +35,24 @@ const RAMP_LEN = 60; // seconds to glide from sparse to busy
 const DEPTH_NEAR = 160;
 const DEPTH_FAR = 220;
 
-// Glow follows the bar palette: B (coral/amber) on light systems, F (pale
-// teal / steel blue) on dark systems where the overtime strip is deep teal.
-const GLOW_LIGHT = { a: [224, 122, 95], b: [229, 184, 118] };
-const GLOW_DARK = { a: [204, 227, 222], b: [107, 154, 196] };
-
-const COLORS = {
-  glowA: GLOW_LIGHT.a,
-  glowB: GLOW_LIGHT.b,
-  snow: [226, 238, 250],
-  rain: [190, 212, 232],
+// Theme-adaptive palettes so all three effects stay clearly legible on both
+// bright (white browser/IDE) and dark desktops without feeling harsh.
+const PALETTE_LIGHT = {
+  glowA: [224, 122, 95],
+  glowB: [229, 184, 118],
+  snowA: [106, 152, 206],
+  snowB: [148, 188, 230],
+  rain: [84, 134, 188],
 };
+const PALETTE_DARK = {
+  glowA: [204, 227, 222],
+  glowB: [107, 154, 196],
+  snowA: [226, 238, 252],
+  snowB: [188, 214, 242],
+  rain: [176, 208, 238],
+};
+
+const COLORS = { ...PALETTE_LIGHT };
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -82,9 +89,7 @@ export class EdgeEffects {
   }
 
   private applyTheme(): void {
-    const g = this.dark.matches ? GLOW_DARK : GLOW_LIGHT;
-    COLORS.glowA = g.a;
-    COLORS.glowB = g.b;
+    Object.assign(COLORS, this.dark.matches ? PALETTE_DARK : PALETTE_LIGHT);
   }
 
   update(next: Partial<EffectState>): void {
@@ -151,34 +156,37 @@ export class EdgeEffects {
     const hi = lerp(BASE_COUNT[1], BUSY_COUNT[1], t);
     // Slow "breathing" of the count inside the tier range keeps it organic.
     const wobble = 0.5 + 0.5 * Math.sin(performance.now() / 9000);
-    return Math.round(lerp(lo, hi, wobble));
+    const base = lerp(lo, hi, wobble);
+    // Thin fast rain streaks leave the band quickly, so use slightly more drops.
+    const mult = this.state.effect === "rain" ? 1.6 : this.state.effect === "snow" ? 1.25 : 1;
+    return Math.round(base * mult);
   }
 
-  private spawn(): Particle {
+  private spawn(immediate = false): Particle {
     const e = this.state.effect;
     const base: Particle = {
       x: Math.random(),
-      d: -rand(0, 2.4) * 40, // staggered start
+      d: immediate ? rand(6, 75) : -rand(0, 1.8) * 32,
       speed: 14,
       size: 1.4,
       phase: rand(0, Math.PI * 2),
       sway: 0,
-      alpha: rand(0.45, 0.95),
+      alpha: rand(0.5, 0.95),
       hue: Math.random(),
     };
     if (e === "glow") {
       base.speed = rand(9, 20);
       base.size = rand(1.1, 2.6);
     } else if (e === "snow") {
-      base.speed = rand(10, 24);
-      base.size = rand(0.7, 2.1);
-      base.sway = rand(6, 16);
-      base.alpha = rand(0.35, 0.9);
+      base.speed = rand(12, 26);
+      base.size = rand(1.4, 3.0);
+      base.sway = rand(8, 18);
+      base.alpha = rand(0.55, 0.95);
     } else {
-      base.speed = rand(95, 150);
-      base.size = rand(8, 15); // streak length
-      base.alpha = rand(0.3, 0.7);
-      base.d = -rand(0, 2) * 90;
+      base.speed = rand(75, 120);
+      base.size = rand(12, 22); // streak length
+      base.alpha = rand(0.5, 0.88);
+      base.d = immediate ? rand(8, 110) : -rand(0, 1.4) * 60;
     }
     return base;
   }
@@ -197,11 +205,18 @@ export class EdgeEffects {
     const depth = this.depth();
     const target = this.targetCount();
     const reach = depth;
+    // Seed visible particles immediately when starting or switching effects.
+    if (this.particles.length === 0 && target > 0) {
+      const seed = Math.max(4, Math.round(target * 0.65));
+      for (let i = 0; i < seed; i++) {
+        this.particles.push(this.spawn(true));
+      }
+    }
     for (const p of this.particles) {
       p.d += p.speed * dt;
       if (p.d > reach) Object.assign(p, this.spawn());
     }
-    if (this.particles.length < target && Math.random() < 0.35) {
+    if (this.particles.length < target && Math.random() < 0.45) {
       this.particles.push(this.spawn());
     } else if (this.particles.length > target + 2) {
       // Retire the oldest gently: push it past the fade zone.
@@ -253,16 +268,20 @@ export class EdgeEffects {
         ctx.fillRect(x - r, y - r, r * 2, r * 2);
       } else if (effect === "snow") {
         const x = px + Math.sin(t * 0.9 + p.phase) * p.sway;
-        ctx.fillStyle = rgba(COLORS.snow, a);
-        ctx.beginPath();
-        ctx.arc(x, y, p.size, 0, Math.PI * 2);
-        ctx.fill();
+        const c = mix(COLORS.snowA, COLORS.snowB, p.hue);
+        const r = p.size * 2.1;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, rgba(c, a * 0.95));
+        g.addColorStop(0.48, rgba(c, a * 0.55));
+        g.addColorStop(1, rgba(c, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
       } else {
         const slant = 0.22; // slight diagonal
         const x = px + p.d * slant * 0.25;
         const len = p.size;
         ctx.strokeStyle = rgba(COLORS.rain, a);
-        ctx.lineWidth = 0.8;
+        ctx.lineWidth = 1.35;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(x, y);
@@ -282,9 +301,9 @@ export class EdgeEffects {
   ): void {
     const effect = this.state.effect;
     const c =
-      effect === "snow" ? COLORS.snow : effect === "rain" ? COLORS.rain : COLORS.glowA;
+      effect === "snow" ? COLORS.snowA : effect === "rain" ? COLORS.rain : COLORS.glowA;
     const breathe = 0.85 + 0.15 * Math.sin(now / 1000 / 4 * Math.PI * 2);
-    const peak = (effect === "glow" ? 0.16 : 0.12) * breathe;
+    const peak = (effect === "glow" ? 0.16 : 0.15) * breathe;
     const reach = Math.min(34 + this.intensity() * 14, this.h - this.state.barHeight);
     const edgeY = top ? 0 : this.h;
     const endY = originY + dir * reach;
