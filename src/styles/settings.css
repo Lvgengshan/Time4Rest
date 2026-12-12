@@ -424,8 +424,18 @@ body {
   white-space: nowrap;
 }
 
+.shortcut-control {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
 .shortcut-input {
-  width: 190px;
+  width: 148px;
+  min-width: 0;
   padding: 5px 8px;
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -439,6 +449,59 @@ body {
 .shortcut-input:focus {
   border-color: color-mix(in oklch, var(--accent) 55%, transparent);
   outline: none;
+}
+
+.shortcut-input.is-recording {
+  border-color: color-mix(in oklch, var(--accent) 70%, transparent);
+  background: var(--accent-soft);
+}
+
+.shortcut-record {
+  flex: none;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  transition:
+    color 140ms ease,
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.shortcut-record:hover:not(:disabled) {
+  color: var(--text);
+  border-color: color-mix(in oklch, var(--accent) 40%, var(--line));
+}
+
+.shortcut-record.is-recording {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in oklch, var(--accent) 55%, transparent);
+}
+
+.shortcut-record:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.shortcut-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 3px;
+}
+
+.shortcut-defaults {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  background: transparent;
+  border: 0;
+}
+
+.shortcut-defaults:hover {
+  color: var(--accent);
 }
 
 .hint {
@@ -543,6 +606,7 @@ body {
   .preset,
   .edge-option,
   .effect-option,
+  .shortcut-record,
   .edge-preview i,
   .switch,
   .switch::after {

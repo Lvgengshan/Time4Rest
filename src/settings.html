@@ -137,36 +137,62 @@
         <section class="group">
           <div class="group__head">
             <span>全局快捷键</span>
-            <span class="muted">如 CommandOrControl+Shift+R</span>
+            <span class="muted">点击录制或直接输入</span>
           </div>
           <div class="shortcut-row">
             <label for="reset-shortcut">立即休息</label>
-            <input
-              id="reset-shortcut"
-              class="shortcut-input"
-              type="text"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              aria-describedby="shortcut-format"
-            />
+            <div class="shortcut-control">
+              <input
+                id="reset-shortcut"
+                class="shortcut-input"
+                type="text"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                aria-describedby="shortcut-format shortcut-record-hint"
+              />
+              <button
+                class="shortcut-record"
+                type="button"
+                data-shortcut="reset_shortcut"
+                aria-pressed="false"
+              >
+                录制
+              </button>
+            </div>
           </div>
           <div class="shortcut-row">
             <label for="toggle-shortcut">显示 / 隐藏</label>
-            <input
-              id="toggle-shortcut"
-              class="shortcut-input"
-              type="text"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              aria-describedby="shortcut-format"
-            />
+            <div class="shortcut-control">
+              <input
+                id="toggle-shortcut"
+                class="shortcut-input"
+                type="text"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                aria-describedby="shortcut-format shortcut-record-hint"
+              />
+              <button
+                class="shortcut-record"
+                type="button"
+                data-shortcut="toggle_hide_shortcut"
+                aria-pressed="false"
+              >
+                录制
+              </button>
+            </div>
+          </div>
+          <div class="shortcut-actions">
+            <button id="shortcut-defaults" class="shortcut-defaults" type="button">
+              恢复默认快捷键
+            </button>
           </div>
           <p id="shortcut-format" class="sr-only">
             直接输入组合键，用 + 连接，例如 CommandOrControl+Shift+R
           </p>
           <p id="shortcut-hint" class="hint hint--warning" role="status" hidden></p>
+          <p id="shortcut-record-hint" class="hint hint--warning" role="status" hidden></p>
         </section>
 
         <label class="switch-row" for="autostart">

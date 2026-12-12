@@ -46,6 +46,8 @@ export const api = {
   toggleVisibility: () => invoke<TimerSnapshot>("toggle_visibility"),
   hideSettingsWindow: () => invoke<void>("hide_settings_window"),
   getShortcutStatus: () => invoke<ShortcutStatus>("get_shortcut_status"),
+  setShortcutRecording: (recording: boolean) =>
+    invoke<ShortcutStatus>("set_shortcut_recording", { recording }),
 };
 
 export function onTick(

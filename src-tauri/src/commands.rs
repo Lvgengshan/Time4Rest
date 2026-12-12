@@ -5,12 +5,8 @@
 use tauri::{AppHandle, State};
 
 use crate::{
-    actions, autostart,
-    config::AppConfig,
-    hotkey::{self, ShortcutStatus},
-    state::AppState,
-    timer::TimerSnapshot,
-    tray, window,
+    actions, autostart, config::AppConfig, hotkey::ShortcutStatus, state::AppState,
+    timer::TimerSnapshot, tray, window,
 };
 
 #[tauri::command]
@@ -30,20 +26,18 @@ pub fn update_config(
     patch: AppConfig,
 ) -> Result<AppConfig, String> {
     let config = patch.normalized();
-    let previous = {
+    let (previous, update_result) = {
         let mut core = state.lock();
         let previous = core.config.clone();
-        core.update_config(config.clone())
-            .map_err(|error| error.to_string())?;
-        previous
+        let update_result = core.update_config(config.clone());
+        (previous, update_result)
     };
 
-    if previous.reset_shortcut != config.reset_shortcut
-        || previous.toggle_hide_shortcut != config.toggle_hide_shortcut
-    {
-        let status = hotkey::install(&app, &config);
-        state.lock().shortcut_status = status;
-    }
+    // A recording session may have suspended shortcuts before this save, and
+    // a damaged config may have left them unregistered. Reinstall every time as
+    // the authoritative recovery path, including when persistence itself fails.
+    actions::restore_global_shortcuts(&app);
+    update_result.map_err(|error| error.to_string())?;
 
     if previous.launch_at_login != config.launch_at_login {
         autostart::apply(&app, config.launch_at_login);
@@ -74,7 +68,17 @@ pub fn toggle_visibility(app: AppHandle) -> TimerSnapshot {
 }
 
 #[tauri::command]
+pub fn set_shortcut_recording(app: AppHandle, recording: bool) -> ShortcutStatus {
+    if recording {
+        actions::begin_global_shortcut_recording(&app)
+    } else {
+        actions::restore_global_shortcuts(&app)
+    }
+}
+
+#[tauri::command]
 pub fn hide_settings_window(app: AppHandle) {
+    actions::restore_global_shortcuts(&app);
     window::hide_settings(&app);
 }
 
