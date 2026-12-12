@@ -1,6 +1,6 @@
 [package]
 name = "time4rest"
-version = "0.1.0"
+version = "0.2.0"
 description = "A silent, local-only desktop rhythm bar for gentle rest reminders"
 authors = ["Time4Rest"]
 edition = "2021"
