@@ -36,6 +36,7 @@ const resetShortcutInput = byId<HTMLInputElement>("reset-shortcut");
 const toggleShortcutInput = byId<HTMLInputElement>("toggle-shortcut");
 const shortcutHint = byId<HTMLParagraphElement>("shortcut-hint");
 const shortcutRecordHint = byId<HTMLParagraphElement>("shortcut-record-hint");
+const shortcutLive = byId<HTMLParagraphElement>("shortcut-live");
 const defaultShortcutsButton = byId<HTMLButtonElement>("shortcut-defaults");
 const autostartCheckbox = byId<HTMLInputElement>("autostart");
 const todayCount = byId<HTMLElement>("today-count");
@@ -100,6 +101,38 @@ function markPreset(): void {
   }
 }
 
+function keycapsFor(input: HTMLInputElement): HTMLElement | null {
+  return input.parentElement?.querySelector<HTMLElement>(".keycaps") ?? null;
+}
+
+function fillKeycaps(
+  container: HTMLElement,
+  keys: string[],
+  options: { ghost?: boolean; prompt?: string } = {},
+): void {
+  const nodes: Node[] = keys.map((key) => {
+    const cap = document.createElement("kbd");
+    cap.textContent = key;
+    if (key.length > 1 || /[⌘⌃⌥⇧↑↓←→]/.test(key)) {
+      cap.classList.add("is-wide");
+    }
+    return cap;
+  });
+  if (options.ghost) {
+    const ghost = document.createElement("kbd");
+    ghost.className = "is-ghost";
+    ghost.textContent = "…";
+    nodes.push(ghost);
+  }
+  if (options.prompt) {
+    const text = document.createElement("span");
+    text.className = "keycaps__prompt";
+    text.textContent = options.prompt;
+    nodes.push(text);
+  }
+  container.replaceChildren(...nodes);
+}
+
 function renderShortcutInput(
   input: HTMLInputElement,
   accelerator: string,
@@ -108,6 +141,47 @@ function renderShortcutInput(
   const keys = formatAccelerator(accelerator, isMac);
   input.title = keys.join(" + ");
   input.setAttribute("aria-label", keys.join(" "));
+  const caps = keycapsFor(input);
+  if (caps) {
+    fillKeycaps(caps, keys);
+  }
+}
+
+const RECORD_PROMPT = "按下组合键 · Esc 取消";
+
+/** Live preview of the modifiers currently held while recording. */
+function renderLiveModifiers(event: {
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): void {
+  if (!recordingKey) {
+    return;
+  }
+  const caps = keycapsFor(shortcutInputs[recordingKey]);
+  if (!caps) {
+    return;
+  }
+  const parts: string[] = [];
+  if (isMac ? event.metaKey : event.ctrlKey) {
+    parts.push("CommandOrControl");
+  }
+  if (isMac && event.ctrlKey) {
+    parts.push("Control");
+  }
+  if (event.altKey) {
+    parts.push("Alt");
+  }
+  if (event.shiftKey) {
+    parts.push("Shift");
+  }
+  const keys = formatAccelerator(parts.join("+"), isMac);
+  if (keys.length === 0) {
+    fillKeycaps(caps, [], { prompt: RECORD_PROMPT });
+  } else {
+    fillKeycaps(caps, keys, { ghost: true });
+  }
 }
 
 function renderConfig(): void {
@@ -232,15 +306,30 @@ function setRecordingUi(active: boolean): void {
     button.textContent = isActive ? "录制中…" : "录制";
     button.disabled = active && !isActive;
   }
-  for (const input of Object.values(shortcutInputs)) {
+  for (const [key, input] of Object.entries(shortcutInputs) as [
+    ShortcutKey,
+    HTMLInputElement,
+  ][]) {
+    const isActive = active && key === recordingKey;
     input.readOnly = active;
-    input.classList.toggle("is-recording", active);
+    input.classList.toggle("is-recording", isActive);
+    input.parentElement?.classList.toggle("is-recording", isActive);
+    const caps = keycapsFor(input);
+    if (caps) {
+      if (isActive) {
+        fillKeycaps(caps, [], { prompt: RECORD_PROMPT });
+      } else {
+        fillKeycaps(caps, formatAccelerator(config[key], isMac));
+      }
+    }
   }
+  shortcutLive.textContent = active ? "正在录制，请按下组合键，按 Esc 取消" : "";
   defaultShortcutsButton.disabled = active;
 }
 
 function detachRecordingListeners(): void {
   document.removeEventListener("keydown", onRecordingKeyDown, true);
+  document.removeEventListener("keyup", onRecordingKeyUp, true);
   document.removeEventListener("focusout", onRecordingFocusOut, true);
   window.removeEventListener("blur", onWindowBlur);
   document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -282,6 +371,7 @@ async function startRecording(
     setRecordingUi(true);
     button.focus();
     document.addEventListener("keydown", onRecordingKeyDown, true);
+    document.addEventListener("keyup", onRecordingKeyUp, true);
     document.addEventListener("focusout", onRecordingFocusOut, true);
     window.addEventListener("blur", onWindowBlur);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -345,7 +435,7 @@ function onRecordingKeyDown(event: KeyboardEvent): void {
     return;
   }
   if (isModifierCode(event.code)) {
-    setRecordHint("请再按一个主键…");
+    renderLiveModifiers(event);
     return;
   }
 
@@ -359,6 +449,12 @@ function onRecordingKeyDown(event: KeyboardEvent): void {
     return;
   }
   void finishRecording(accelerator);
+}
+
+function onRecordingKeyUp(event: KeyboardEvent): void {
+  if (recordingKey) {
+    renderLiveModifiers(event);
+  }
 }
 
 function onRecordingFocusOut(event: FocusEvent): void {

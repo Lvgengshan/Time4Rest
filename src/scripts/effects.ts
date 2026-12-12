@@ -158,7 +158,7 @@ export class EdgeEffects {
     const wobble = 0.5 + 0.5 * Math.sin(performance.now() / 9000);
     const widthScale = Math.max(0.85, Math.min(1.6, (this.w || 1440) / 1440));
     const base = lerp(lo, hi, wobble) * widthScale;
-    const mult = this.state.effect === "rain" ? 1.45 : this.state.effect === "snow" ? 1.2 : 1;
+    const mult = this.state.effect === "rain" ? 0.9 : this.state.effect === "snow" ? 1.2 : 1;
     return Math.round(base * mult);
   }
 
@@ -184,9 +184,12 @@ export class EdgeEffects {
       base.sway = rand(10, 22);
       base.alpha = rand(0.72, 1.0);
     } else {
-      base.speed = rand(95, 145);
-      base.size = rand(18, 34); // streak length
-      base.alpha = rand(0.65, 0.98);
+      // hue doubles as depth layer: far drops are short, slow and faint,
+      // near drops longer, faster and a touch brighter.
+      const z = base.hue;
+      base.speed = lerp(58, 108, z) * rand(0.9, 1.1);
+      base.size = lerp(9, 22, z); // streak length
+      base.alpha = lerp(0.32, 0.8, z) * rand(0.85, 1);
       base.d = immediate ? rand(8, 150) : -rand(0, 1.2) * 50;
     }
     return base;
@@ -279,15 +282,25 @@ export class EdgeEffects {
         ctx.fillStyle = g;
         ctx.fillRect(x - r, y - r, r * 2, r * 2);
       } else {
-        const slant = 0.22; // slight diagonal
-        const x = px + p.d * slant * 0.25;
+        // Soft streak: a gradient from a transparent tail to a gentle head,
+        // moving along one consistent slight diagonal with a faint wind drift.
+        const z = p.hue;
+        const slant = 0.14;
+        const drift = Math.sin(t * 0.6 + p.phase) * 3;
+        const hx = px + p.d * slant + drift;
         const len = p.size;
-        ctx.strokeStyle = rgba(COLORS.rain, a);
-        ctx.lineWidth = 1.85;
+        const tx = hx - len * slant;
+        const ty = y - len * dir;
+        const g = ctx.createLinearGradient(tx, ty, hx, y);
+        g.addColorStop(0, rgba(COLORS.rain, 0));
+        g.addColorStop(0.55, rgba(COLORS.rain, a * 0.45));
+        g.addColorStop(1, rgba(COLORS.rain, a));
+        ctx.strokeStyle = g;
+        ctx.lineWidth = lerp(0.8, 1.35, z);
         ctx.lineCap = "round";
         ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x - len * slant * dir, y - len * dir);
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(hx, y);
         ctx.stroke();
       }
     }

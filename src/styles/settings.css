@@ -486,24 +486,6 @@ body {
   opacity: 0.45;
 }
 
-.shortcut-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 3px;
-}
-
-.shortcut-defaults {
-  padding: 2px 0;
-  color: var(--muted);
-  font-size: 10.5px;
-  background: transparent;
-  border: 0;
-}
-
-.shortcut-defaults:hover {
-  color: var(--accent);
-}
-
 .hint {
   margin: 6px 0 0;
   color: var(--muted);
@@ -727,4 +709,123 @@ body {
 
 .settings__scroll {
   padding-bottom: 0;
+}
+
+/* ---- Shortcut keycaps & recording feedback ---- */
+.shortcut-field {
+  position: relative;
+  flex: none;
+  width: 150px;
+  height: 26px;
+}
+
+.shortcut-field .shortcut-input {
+  width: 100%;
+  height: 100%;
+  padding: 0 8px;
+  color: transparent;
+  caret-color: transparent;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    background 140ms ease;
+}
+
+.keycaps {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 0 6px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.keycaps kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  color: var(--text);
+  font:
+    500 11px/1 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  background: color-mix(in oklch, var(--bg-elevated) 70%, var(--text) 6%);
+  border: 1px solid color-mix(in oklch, var(--text) 20%, transparent);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+}
+
+.keycaps kbd.is-wide {
+  min-width: 20px;
+}
+
+.keycaps kbd.is-ghost {
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
+  border-bottom-width: 1px;
+}
+
+.keycaps__prompt {
+  color: var(--accent);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* Typing mode: show the raw accelerator text instead of keycaps. */
+.shortcut-field:focus-within:not(.is-recording) .shortcut-input {
+  color: var(--text);
+  caret-color: var(--text);
+}
+
+.shortcut-field:focus-within:not(.is-recording) .keycaps {
+  opacity: 0;
+}
+
+/* Recording: soft focused ring, no blinking. */
+.shortcut-field.is-recording .shortcut-input {
+  border-color: color-mix(in oklch, var(--accent) 70%, transparent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
+}
+
+.shortcut-defaults {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 400;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.shortcut-defaults:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--line);
+}
+
+.shortcut-defaults:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shortcut-field .shortcut-input,
+  .shortcut-defaults {
+    transition: none;
+  }
 }
